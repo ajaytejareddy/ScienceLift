@@ -300,8 +300,55 @@ class ScienceLiftUiE2eTest {
     }
 
     @Test
-    fun `profile reminder time picker and custom exercise library deletion work end to end`() {
+    fun `profile reminder time picker updates reminder schedule`() {
         var updatedReminders = false
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                ProfileSettingsScreen(
+                    profile = UserProfile(displayName = "Alex", reminderEnabled = true, reminderHour = 18, reminderMinute = 30),
+                    programs = emptyList(),
+                    exercises = emptyList(),
+                    workouts = emptyList(),
+                    themeMode = ThemeMode.DARK,
+                    restTimerAlert = true,
+                    hapticCue = true,
+                    healthConnectState = HealthConnectUiState(),
+                    healthConnectAutoWrite = true,
+                    onSetThemeMode = {},
+                    onSetRestTimerAlert = {},
+                    onSetHapticCue = {},
+                    onSetHealthConnectAutoWrite = {},
+                    onConnectHealthConnect = {},
+                    onSyncHealthConnect = {},
+                    onInstallHealthConnect = {},
+                    onOpenHealthConnectSettings = {},
+                    onUpdateGoal = {},
+                    onUpdateUnit = {},
+                    onUpdateReminders = { _, _, _, _ -> updatedReminders = true },
+                    onSaveCustomExercise = {},
+                    onDeleteExercise = {},
+                    onOpenExerciseGuide = { _, _ -> },
+                    onFeedback = {},
+                    onSignOut = {},
+                    isDemoMode = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("profile_settings_list")
+            .performScrollToNode(hasTestTag("pick_reminder_time_button"))
+        composeRule.onNodeWithTag("pick_reminder_time_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Select Reminder Time").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_reminder_time_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(updatedReminders)
+    }
+
+    @Test
+    fun `profile custom exercise library deletion works end to end`() {
         var deletedExerciseId: String? = null
         val library = listOf(
             ExerciseDefinition(id = "ex_std", name = "Back Squat", primaryMuscle = "Quadriceps", equipment = "Barbell", custom = false),
@@ -330,7 +377,7 @@ class ScienceLiftUiE2eTest {
                     onOpenHealthConnectSettings = {},
                     onUpdateGoal = {},
                     onUpdateUnit = {},
-                    onUpdateReminders = { _, _, _, _ -> updatedReminders = true },
+                    onUpdateReminders = { _, _, _, _ -> },
                     onSaveCustomExercise = {},
                     onDeleteExercise = { deletedExerciseId = it },
                     onOpenExerciseGuide = { _, _ -> },
@@ -341,15 +388,6 @@ class ScienceLiftUiE2eTest {
             }
         }
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("profile_settings_list")
-            .performScrollToNode(hasTestTag("pick_reminder_time_button"))
-        composeRule.onNodeWithTag("pick_reminder_time_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Select Reminder Time").assertIsDisplayed()
-        composeRule.onNodeWithTag("confirm_reminder_time_button").performClick()
-        composeRule.waitForIdle()
-        assertTrue(updatedReminders)
 
         composeRule.onNodeWithTag("profile_settings_list")
             .performScrollToNode(hasTestTag("manage_exercise_library_button"))
