@@ -130,6 +130,15 @@ jobs:
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
+      - name: Cache Robolectric Android SDK artifacts
+        if: steps.version.outputs.should_release == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk-v1-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-sdk-v1-
+
       - name: Set up Gradle 9.3.1
         if: steps.version.outputs.should_release == 'true'
         uses: gradle/actions/setup-gradle@v4

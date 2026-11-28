@@ -3,9 +3,15 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ActiveWorkoutDraftStore
+import com.example.data.ActivityType
 import com.example.data.EffortLevel
+import com.example.data.ExportService
+import com.example.data.FitnessGoal
 import com.example.data.LoggedSet
 import com.example.data.NotificationHelper
+import com.example.data.UnitSystem
+import com.example.data.UserProfile
+import com.example.data.WorkoutSession
 import com.example.viewmodel.ActiveWorkoutDraft
 import com.example.viewmodel.LoggedExerciseDraft
 import org.junit.Assert.assertEquals
@@ -77,5 +83,28 @@ class ExampleRobolectricTest {
 
     NotificationHelper.updateReminderDayTitles(context, mapOf("MON" to "Push Power"))
     assertEquals("Push Power", NotificationHelper.resolveWorkoutTitleForDay(context, "MON"))
+  }
+
+  @Test
+  fun `JSON export includes athlete metadata and workouts`() {
+    val profile = UserProfile(
+      displayName = "Alex",
+      goal = FitnessGoal.BUILD_MUSCLE.name,
+      unitSystem = UnitSystem.LBS.name
+    )
+    val session = WorkoutSession(
+      id = "s1",
+      weekKey = "2026-W48",
+      dayKey = "TUE",
+      title = "Lower 1",
+      durationSeconds = 3000,
+      totalVolumeLbs = 9500.0,
+      activityType = ActivityType.STRENGTH.name
+    )
+    val json = ExportService.buildJson(profile, emptyList(), listOf(session), UnitSystem.LBS)
+    assertTrue(json.contains("\"app\": \"ScienceLift\""))
+    assertTrue(json.contains("\"athlete\": \"Alex\""))
+    assertTrue(json.contains("\"workoutsCount\": 1"))
+    assertTrue(json.contains("\"Lower 1\""))
   }
 }
