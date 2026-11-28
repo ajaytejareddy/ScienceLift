@@ -16,6 +16,9 @@ import com.example.data.ExerciseDefinition
 import com.example.data.ExercisePrescription
 import com.example.data.FitnessGoal
 import com.example.data.GeminiCoachRepository
+import com.example.data.HealthConnectAvailability
+import com.example.data.HealthConnectManager
+import com.example.data.HealthConnectUiState
 import com.example.data.LoggedExercise
 import com.example.data.LoggedSet
 import com.example.data.NotificationHelper
@@ -58,6 +61,7 @@ class TrainingViewModel(
     private val repo: ScienceLiftRepository? = if (isDemoMode) null else ScienceLiftRepository(application)
     private val aiRepo = GeminiCoachRepository()
     private val prefs = PreferencesRepository(application)
+    private val healthConnect = HealthConnectManager(application)
 
     private val _demoProfile = MutableStateFlow(
         UserProfile(
@@ -132,6 +136,14 @@ class TrainingViewModel(
     val hapticCueEnabled: StateFlow<Boolean> = prefs.hapticCueEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
+    val healthConnectAutoWrite: StateFlow<Boolean> = prefs.healthConnectAutoWriteWorkouts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    private val _healthConnectState = MutableStateFlow(
+        HealthConnectUiState(availability = healthConnect.getAvailability())
+    )
+    val healthConnectState: StateFlow<HealthConnectUiState> = _healthConnectState.asStateFlow()
+
     val activeProgram: StateFlow<WorkoutProgram?> = combine(userProfileState, programsState) { prof, progs ->
         val pList = (progs as? UiState.Success)?.data ?: return@combine null
         val activeId = (prof as? UiState.Success)?.data?.activeProgramId
@@ -176,6 +188,7 @@ class TrainingViewModel(
                 }
             }
         }
+        refreshHealthConnect(showFeedback = false)
     }
 
     fun clearStatusMessage() {
@@ -196,6 +209,85 @@ class TrainingViewModel(
 
     fun setHapticCue(enabled: Boolean) {
         viewModelScope.launch { prefs.setHapticCueEnabled(enabled) }
+    }
+
+    fun setHealthConnectAutoWrite(enabled: Boolean) {
+        viewModelScope.launch { prefs.setHealthConnectAutoWriteWorkouts(enabled) }
+    }
+
+    fun refreshHealthConnect(showFeedback: Boolean = false) {
+        viewModelScope.launch {
+            val availability = healthConnect.getAvailability()
+            if (availability != HealthConnectAvailability.AVAILABLE) {
+                _healthConnectState.value = HealthConnectUiState(availability = availability)
+                if (showFeedback) {
+                    _statusMessage.value = if (availability == HealthConnectAvailability.UPDATE_REQUIRED) {
+                        "Install or update Health Connect from Google Play to sync."
+                    } else {
+                        "Health Connect is unavailable on this device."
+                    }
+                }
+                return@launch
+            }
+
+            _healthConnectState.update { it.copy(availability = availability, isSyncing = true, errorMessage = null) }
+            val granted = healthConnect.getGrantedPermissions()
+            if (granted.none { it in HealthConnectManager.READ_PERMISSIONS }) {
+                _healthConnectState.update {
+                    it.copy(
+                        availability = availability,
+                        grantedPermissions = granted,
+                        isSyncing = false
+                    )
+                }
+                if (showFeedback) {
+                    _statusMessage.value = "Grant Health Connect permissions to sync wearable data."
+                }
+                return@launch
+            }
+
+            val res = healthConnect.readRecoverySnapshot(granted)
+            if (res.isSuccess) {
+                val snapshot = res.getOrThrow()
+                _healthConnectState.value = HealthConnectUiState(
+                    availability = availability,
+                    grantedPermissions = granted,
+                    isSyncing = false,
+                    lastSyncedAtMillis = System.currentTimeMillis(),
+                    metrics = snapshot
+                )
+                if (showFeedback) {
+                    _statusMessage.value = if (snapshot.hasAnyMetric) {
+                        "Health Connect synced!"
+                    } else {
+                        "Health Connect connected — no wearable data recorded yet."
+                    }
+                }
+            } else {
+                val err = res.exceptionOrNull()?.localizedMessage ?: "Failed to sync Health Connect"
+                _healthConnectState.update {
+                    it.copy(
+                        availability = availability,
+                        grantedPermissions = granted,
+                        isSyncing = false,
+                        errorMessage = err
+                    )
+                }
+                if (showFeedback) {
+                    _statusMessage.value = err
+                }
+            }
+        }
+    }
+
+    fun onHealthConnectPermissionsResult(granted: Set<String>) {
+        val hasAny = granted.any { it in HealthConnectManager.ALL_PERMISSIONS }
+        if (hasAny) {
+            refreshHealthConnect(showFeedback = true)
+        } else {
+            refreshHealthConnect(showFeedback = false)
+            _statusMessage.value = "No Health Connect permissions granted."
+        }
     }
 
     fun updateProfileSettings(
@@ -817,11 +909,19 @@ class TrainingViewModel(
             restTimerJob?.cancel()
             _activeDraft.value = null
             _completedSummary.value = savedSession
-            _statusMessage.value = "Workout saved locally (Demo Mode)!"
+            viewModelScope.launch {
+                val synced = tryWriteWorkoutToHealthConnect(savedSession, draft.startedAtMillis)
+                _statusMessage.value = if (synced) {
+                    "Workout saved locally & synced to Health Connect!"
+                } else {
+                    "Workout saved locally (Demo Mode)!"
+                }
+            }
             return
         }
 
         val currentStats = analyticsState.value
+        val startedAtMillis = draft.startedAtMillis
         viewModelScope.launch {
             val res = repo!!.logWorkoutSession(
                 session = session,
@@ -830,15 +930,31 @@ class TrainingViewModel(
                 newStreakDays = (currentStats.streakDays + 1).coerceAtLeast(1)
             )
             if (res.isSuccess) {
+                val saved = session.copy(id = res.getOrThrow())
                 elapsedJob?.cancel()
                 restTimerJob?.cancel()
                 _activeDraft.value = null
-                _completedSummary.value = session.copy(id = res.getOrThrow())
-                _statusMessage.value = "Workout saved to cloud!"
+                _completedSummary.value = saved
+                val synced = tryWriteWorkoutToHealthConnect(saved, startedAtMillis)
+                _statusMessage.value = if (synced) {
+                    "Workout saved & synced to Health Connect!"
+                } else {
+                    "Workout saved to cloud!"
+                }
             } else {
                 _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to save workout"
             }
         }
+    }
+
+    private suspend fun tryWriteWorkoutToHealthConnect(
+        session: WorkoutSession,
+        startedAtMillis: Long? = null
+    ): Boolean {
+        if (!healthConnectAutoWrite.value) return false
+        if (healthConnect.getAvailability() != HealthConnectAvailability.AVAILABLE) return false
+        val writeRes = healthConnect.writeWorkoutSession(session, startedAtMillis)
+        return writeRes.isSuccess
     }
 
     fun logRestDayActivity(dayKey: String, title: String, activityType: ActivityType, durationMinutes: Int, notes: String) {
@@ -864,7 +980,10 @@ class TrainingViewModel(
                 updatedAt = Timestamp.now()
             )
             _demoWorkouts.update { listOf(saved) + it }
-            _statusMessage.value = "Logged ${session.title}!"
+            viewModelScope.launch {
+                val synced = tryWriteWorkoutToHealthConnect(saved)
+                _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+            }
             return
         }
         viewModelScope.launch {
@@ -874,7 +993,12 @@ class TrainingViewModel(
                 newTotalVolumeLbs = currentStats.totalVolumeLbsAllTime,
                 newStreakDays = (currentStats.streakDays + 1).coerceAtLeast(1)
             )
-            _statusMessage.value = if (res.isSuccess) "Logged ${session.title}!" else "Failed to log activity"
+            if (res.isSuccess) {
+                val synced = tryWriteWorkoutToHealthConnect(session.copy(id = res.getOrThrow()))
+                _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+            } else {
+                _statusMessage.value = "Failed to log activity"
+            }
         }
     }
 
@@ -907,7 +1031,8 @@ class TrainingViewModel(
                 program = activeProgram.value,
                 recentSessions = sessions,
                 muscleWeeklySets = muscleSets,
-                unitSystem = unit
+                unitSystem = unit,
+                healthMetrics = healthConnectState.value.metrics.takeIf { it.hasAnyMetric }
             )
             if (result.isSuccess) {
                 val review = result.getOrThrow()
@@ -961,7 +1086,9 @@ class TrainingViewModel(
             val profile = (userProfileState.value as? UiState.Success)?.data
             val goal = FitnessGoal.safeValueOf(profile?.goal)
             val stats = analyticsState.value
-            val summary = "${stats.workoutsThisWeek}/${stats.scheduledWorkoutsThisWeek} workouts this week, ${stats.totalPrs} total PRs, top muscles trained: ${stats.muscleWeeklySets.entries.sortedByDescending { it.value }.take(4).joinToString { "${it.key} (${it.value} sets)" }}"
+            val baseSummary = "${stats.workoutsThisWeek}/${stats.scheduledWorkoutsThisWeek} workouts this week, ${stats.totalPrs} total PRs, top muscles trained: ${stats.muscleWeeklySets.entries.sortedByDescending { it.value }.take(4).joinToString { "${it.key} (${it.value} sets)" }}"
+            val healthContext = healthConnectState.value.metrics.toCoachContextString()
+            val summary = if (!healthContext.isNullOrBlank()) "$baseSummary. Wearable biometrics (Health Connect): $healthContext" else baseSummary
             var finalReply = ""
             try {
                 aiRepo.streamCoachResponse(

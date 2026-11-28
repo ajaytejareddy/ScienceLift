@@ -19,6 +19,7 @@ class PreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val REST_TIMER_ALERT = booleanPreferencesKey("rest_timer_alert")
         val HAPTIC_CUE = booleanPreferencesKey("haptic_cue")
+        val HEALTH_CONNECT_AUTO_WRITE = booleanPreferencesKey("health_connect_auto_write")
     }
 
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
@@ -34,6 +35,10 @@ class PreferencesRepository(private val context: Context) {
         prefs[Keys.HAPTIC_CUE] ?: true
     }
 
+    val healthConnectAutoWriteWorkouts: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.HEALTH_CONNECT_AUTO_WRITE] ?: true
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
@@ -44,5 +49,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setHapticCueEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.HAPTIC_CUE] = enabled }
+    }
+
+    suspend fun setHealthConnectAutoWriteWorkouts(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HEALTH_CONNECT_AUTO_WRITE] = enabled }
     }
 }

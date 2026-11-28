@@ -59,7 +59,8 @@ class GeminiCoachRepository {
         program: WorkoutProgram?,
         recentSessions: List<WorkoutSession>,
         muscleWeeklySets: Map<String, Int>,
-        unitSystem: UnitSystem
+        unitSystem: UnitSystem,
+        healthMetrics: HealthMetricsSnapshot? = null
     ): Result<AiProgressReview> {
         return try {
             val prompt = buildString {
@@ -67,6 +68,13 @@ class GeminiCoachRepository {
                 appendLine("Athlete Goal: ${goal.label} (${goal.subtitle})")
                 appendLine("Preferred Weight Unit: ${unitSystem.suffix}")
                 appendLine("Active Split: ${program?.name ?: "Custom"} (${program?.phaseLabel ?: ""})")
+                val healthContext = healthMetrics?.toCoachContextString()
+                if (!healthContext.isNullOrBlank()) {
+                    appendLine()
+                    appendLine("Wearable & Recovery Data (synced via Android Health Connect):")
+                    appendLine("- $healthContext")
+                    appendLine("- Factor sleep duration/quality, HRV, resting heart rate, and daily activity into readinessScore and load/deload recommendations.")
+                }
                 appendLine()
                 appendLine("Weekly Effective Sets by Muscle Group (Target hypertrophy range: 10-20 sets/week):")
                 if (muscleWeeklySets.isEmpty()) {

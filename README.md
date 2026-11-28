@@ -10,7 +10,8 @@ A science-based Android workout tracking app built with **Kotlin**, **Jetpack Co
 - **Per-Exercise Warm-up Sets:** Log multiple light warm-up sets before your main working sets, including quick progressive ramp-up presets.
 - **In-App Exercise Form Guides:** Watch curated YouTube form demonstrations directly inside each exercise screen.
 - **Progress Analytics & Data Export:** Visualize strength and volume trends with built-in charts and export workout logs to CSV or JSON.
-- **AI Training Coach:** Get personalized training insights and workout guidance right inside the app.
+- **Health Connect & Wearable Sync:** Two-way Android Health Connect integration for **WHOOP**, **Pixel Watch (Fitbit)**, and **Samsung Galaxy Watch (Samsung Health)**—syncing sleep, steps, HRV, resting heart rate, active calories, and completed workouts.
+- **AI Training Coach:** Get personalized training insights and workout guidance right inside the app, informed by both your lifting logs and wearable recovery biometrics.
 - **Cloud Sync & Friends:** Sign in with Google to sync workouts via Firebase Firestore and connect with friends.
 - **Adaptive Material You Icon:** Custom adaptive launcher icon with Android 13+ themed monochrome icon support.
 

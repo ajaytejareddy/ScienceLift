@@ -51,6 +51,7 @@ import com.example.R
 import com.example.data.AiProgressReview
 import com.example.data.DayTemplate
 import com.example.data.FitnessGoal
+import com.example.data.HealthConnectUiState
 import com.example.data.UnitSystem
 import com.example.data.UserProfile
 import com.example.data.WorkoutProgram
@@ -68,6 +69,11 @@ fun DashboardScreen(
     analytics: WeeklyAnalyticsSnapshot,
     latestReview: AiProgressReview?,
     unitSystem: UnitSystem,
+    healthConnectState: HealthConnectUiState,
+    onConnectHealthConnect: () -> Unit,
+    onSyncHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
+    onOpenHealthConnectSettings: () -> Unit,
     onStartWorkoutDay: (DayTemplate) -> Unit,
     onOpenScheduleTab: () -> Unit,
     onOpenProgressTab: () -> Unit,
@@ -184,6 +190,17 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+
+            // Health Connect Recovery & Wearables Card (WHOOP, Pixel Watch, Galaxy Watch)
+            item {
+                DashboardHealthConnectCard(
+                    state = healthConnectState,
+                    onConnect = onConnectHealthConnect,
+                    onSyncNow = onSyncHealthConnect,
+                    onInstallOrUpdate = onInstallHealthConnect,
+                    onOpenSettings = onOpenHealthConnectSettings
+                )
             }
 
             // Next Scheduled Workout CTA Card

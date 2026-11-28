@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.sciencelift.kxpvqr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.2"
+    versionCode = 8
+    versionName = "1.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -113,6 +113,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+  implementation(libs.androidx.health.connect)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

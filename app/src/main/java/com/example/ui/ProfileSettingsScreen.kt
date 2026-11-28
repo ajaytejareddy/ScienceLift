@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.ExerciseDefinition
 import com.example.data.ExportService
 import com.example.data.FitnessGoal
+import com.example.data.HealthConnectUiState
 import com.example.data.NotificationHelper
 import com.example.data.ORDERED_DAYS
 import com.example.data.UnitSystem
@@ -72,9 +73,16 @@ fun ProfileSettingsScreen(
     themeMode: ThemeMode,
     restTimerAlert: Boolean,
     hapticCue: Boolean,
+    healthConnectState: HealthConnectUiState,
+    healthConnectAutoWrite: Boolean,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetRestTimerAlert: (Boolean) -> Unit,
     onSetHapticCue: (Boolean) -> Unit,
+    onSetHealthConnectAutoWrite: (Boolean) -> Unit,
+    onConnectHealthConnect: () -> Unit,
+    onSyncHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
+    onOpenHealthConnectSettings: () -> Unit,
     onUpdateGoal: (FitnessGoal) -> Unit,
     onUpdateUnit: (UnitSystem) -> Unit,
     onUpdateReminders: (Boolean, Int, Int, List<String>) -> Unit,
@@ -317,9 +325,22 @@ fun ProfileSettingsScreen(
                 }
             }
 
-            // 3. External Health Data Export (CSV & JSON)
+            // 3. Health Connect & Wearables Sync (WHOOP, Pixel Watch, Galaxy Watch)
             item {
-                SettingsSectionCard(title = "Health Data Export & Sync", icon = Icons.Default.Download) {
+                ProfileHealthConnectCard(
+                    state = healthConnectState,
+                    autoWriteWorkouts = healthConnectAutoWrite,
+                    onSetAutoWriteWorkouts = onSetHealthConnectAutoWrite,
+                    onConnect = onConnectHealthConnect,
+                    onSyncNow = onSyncHealthConnect,
+                    onInstallOrUpdate = onInstallHealthConnect,
+                    onOpenSettings = onOpenHealthConnectSettings
+                )
+            }
+
+            // 4. External Health Data Export (CSV & JSON)
+            item {
+                SettingsSectionCard(title = "Health Data Export & Backup", icon = Icons.Default.Download) {
                     Text(
                         "Export your complete exercise history, tonnage, RPE effort, and PR metrics for spreadsheets or external health trackers.",
                         style = MaterialTheme.typography.bodySmall,

@@ -3,8 +3,13 @@ package com.example
 import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -48,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.ExerciseDefinition
 import com.example.data.ExportService
+import com.example.data.HealthConnectManager
 import com.example.data.NotificationHelper
 import com.example.data.PreferencesRepository
 import com.example.data.SocialVisibility
@@ -182,6 +188,8 @@ private fun AuthenticatedScienceLiftApp(
     val themeMode by trainingVm.themeMode.collectAsStateWithLifecycle()
     val restTimerAlert by trainingVm.restTimerAlertEnabled.collectAsStateWithLifecycle()
     val hapticCue by trainingVm.hapticCueEnabled.collectAsStateWithLifecycle()
+    val healthConnectState by trainingVm.healthConnectState.collectAsStateWithLifecycle()
+    val healthConnectAutoWrite by trainingVm.healthConnectAutoWrite.collectAsStateWithLifecycle()
     val statusMessage by trainingVm.statusMessage.collectAsStateWithLifecycle()
     val initError by trainingVm.initError.collectAsStateWithLifecycle()
     val aiGenerating by trainingVm.aiReviewGenerating.collectAsStateWithLifecycle()
@@ -213,6 +221,45 @@ private fun AuthenticatedScienceLiftApp(
     var formGuideExerciseRef by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val healthConnectPermissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract()
+    ) { granted ->
+        trainingVm.onHealthConnectPermissionsResult(granted)
+    }
+
+    val requestHealthConnectPermissions: () -> Unit = {
+        runCatching {
+            healthConnectPermissionLauncher.launch(HealthConnectManager.ALL_PERMISSIONS)
+        }.onFailure {
+            scope.launch {
+                snackbarHostState.showSnackbar("Could not open Health Connect permissions screen.")
+            }
+        }
+    }
+
+    val openHealthConnectInstall: () -> Unit = {
+        if (!HealthConnectManager.openPlayStoreForHealthConnect(context)) {
+            scope.launch { snackbarHostState.showSnackbar("Open Google Play and install Health Connect.") }
+        }
+    }
+
+    val openHealthConnectSettings: () -> Unit = {
+        if (!HealthConnectManager.openHealthConnectSettings(context)) {
+            scope.launch { snackbarHostState.showSnackbar("Open Android Settings → Health Connect to manage permissions.") }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                trainingVm.refreshHealthConnect(showFeedback = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(profile?.friendUids) {
         val uids = profile?.friendUids.orEmpty()
@@ -394,6 +441,11 @@ private fun AuthenticatedScienceLiftApp(
                                 analytics = analytics,
                                 latestReview = aiReviews.firstOrNull(),
                                 unitSystem = unitSystem,
+                                healthConnectState = healthConnectState,
+                                onConnectHealthConnect = requestHealthConnectPermissions,
+                                onSyncHealthConnect = { trainingVm.refreshHealthConnect(showFeedback = true) },
+                                onInstallHealthConnect = openHealthConnectInstall,
+                                onOpenHealthConnectSettings = openHealthConnectSettings,
                                 onStartWorkoutDay = { day ->
                                     trainingVm.startWorkoutFromDay(day)
                                     showActiveWorkout = true
@@ -480,9 +532,16 @@ private fun AuthenticatedScienceLiftApp(
                                 themeMode = themeMode,
                                 restTimerAlert = restTimerAlert,
                                 hapticCue = hapticCue,
+                                healthConnectState = healthConnectState,
+                                healthConnectAutoWrite = healthConnectAutoWrite,
                                 onSetThemeMode = trainingVm::setThemeMode,
                                 onSetRestTimerAlert = trainingVm::setRestTimerAlert,
                                 onSetHapticCue = trainingVm::setHapticCue,
+                                onSetHealthConnectAutoWrite = trainingVm::setHealthConnectAutoWrite,
+                                onConnectHealthConnect = requestHealthConnectPermissions,
+                                onSyncHealthConnect = { trainingVm.refreshHealthConnect(showFeedback = true) },
+                                onInstallHealthConnect = openHealthConnectInstall,
+                                onOpenHealthConnectSettings = openHealthConnectSettings,
                                 onUpdateGoal = { g -> trainingVm.updateProfileSettings(goal = g) },
                                 onUpdateUnit = { u -> trainingVm.updateProfileSettings(unitSystem = u) },
                                 onUpdateReminders = { enabled, hr, min, days ->
