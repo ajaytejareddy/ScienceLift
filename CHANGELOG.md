@@ -4,18 +4,32 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
-## [1.4] - Invite-Only Beta Access, Smart Update Gate & AI Coach Guardrails
+## [1.4.1] - Exercise Library Polish & Update Verification
 
-### Added & Improved
-- **Zero-PII Invite-Only Beta Allowlist:** Cloud sync and live Gemini AI features are now gated by an invite-only `allowedEmails` collection in Firestore (with zero personal emails stored in source code or rules). Uninvited visitors see an **Invite-Only Beta** screen where they can switch accounts, re-check access, or explore offline Demo Mode.
-- **In-App Owner Admin Panel:** Admin accounts (`role: "admin"` in Firestore) get a dedicated **Beta Access & Update Admin** section inside **Profile & Settings** to add, toggle, or remove invited emails and update remote client version settings directly from the app.
-- **Install-Source-Aware Version Update Gate:** Checks remote `appConfig/client` version rules on launch and resume—showing a mandatory update screen below `minVersionCode` and a dismissible update banner below `latestVersionCode`. Automatically routes **Google Play** installs to the Play Store listing and sideloaded builds to **GitHub Releases**.
-- **Fair AI Usage Guardrails:**
-  - Live Gemini AI Progress Reviews and AI Coach chat require an allowlisted Google Sign-In (Demo Mode shows a clean sign-in prompt instead of calling live AI).
-  - Adaptive Progress Reviews require at least 1 logged workout so Gemini analyzes real training data, capped at **2 reviews per 7 days** per account.
-  - AI Coach chat is capped at **10 questions per day** per account with a live remaining-questions counter.
-- **AI Recommendation Card Layout Fix:** Stacked exercise names and action badges above full-width prescription pills so long exercise titles and tempo cues stay clean and easy to scan.
-- **Expanded CI, Security Rules & UI Test Coverage:** Added unit, Compose UI E2E, and Firestore security rules tests covering role-based allowlist enforcement, install-source update routing, Demo Mode AI locks, and quota boundaries.
+### Improved
+- **Cleaner Exercise Library Browser:** Opening **Manage Library** in Profile & Settings now opens smoothly in a full-width Material 3 dialog without automatically popping up the keyboard over your exercise list.
+- **Release & Test Reliability:** Improved automated build verification and test stability for faster, more reliable updates.
+
+## [1.4] - ScienceLift Beta Release
+
+Welcome to **ScienceLift v1.4** — an evidence-based strength & hypertrophy tracker built for structured training, wearable recovery insights, and AI-powered progression.
+
+### Key Highlights
+- **Structured Workout Logging & Custom Splits:** Train with built-in science-based splits (5-Day ULPPL, Upper/Lower, PPL) or create your own custom routines. Log sets, reps, weight (lbs/kg), RPE effort, progressive warm-up ramps, and exercise notes—with automatic background crash recovery so your active workout is never lost.
+- **Accurate Rest Timer & Workout Reminders:** Screen-lock accurate rest countdowns with haptic/audio alerts, plus customizable workout day reminders with a Material 3 time picker.
+- **Exercise Library & Form Guides:** Browse exercises with built-in YouTube form demonstrations, edit exercise cues, or create and manage your own custom movements.
+- **Health Connect & Wearable Recovery Sync:** Two-way sync with **WHOOP**, **Pixel Watch (Fitbit)**, **Samsung Galaxy Watch**, and other Android Health Connect wearables—bringing sleep stages, HRV, resting heart rate, SpO2, steps, and recovery readiness right onto your Dashboard.
+- **AI Training Coach (Powered by Gemini):**
+  - **Adaptive Progress Reviews:** Get personalized progressive overload, deload, and technique adjustments based on your logged workouts and wearable recovery data (up to 2 reviews every 7 days after logging at least 1 workout).
+  - **Ask Coach Chat:** Multi-turn training Q&A tailored to your active split and recovery metrics (up to 10 questions/day), plus one-tap **Apply** to save recommendations directly into your exercise notes.
+- **Progress Analytics & Backup Exports:** Track 1RM progression, weekly muscle-group volume, tonnage, and streaks—and export full backups anytime in CSV or JSON.
+- **Friends & Training Feed:** Connect with training partners using Friend Codes, share workouts or routines, give kudos, and clone splits in one tap.
+- **Invite-Only Cloud Beta & Offline Demo Mode:** Invited beta testers get full Google Sign-In cloud sync, Friends, and live AI Coach access. Anyone else can explore the app right away in **Offline Demo Mode**.
+
+### How to Install (Android)
+1. Download **`ScienceLift-v1.4.apk`** from the Assets section below.
+2. Open the APK on your Android phone (allow installs from your browser/Files app if prompted).
+3. Sign in with your invited Google account—or tap **Explore Demo Mode** to try it offline.
 
 ## [1.3.3] - Instant Sign-Out, Faster Health Sync & Coach Polish
 
