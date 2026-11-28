@@ -227,6 +227,21 @@ class CoreLogicUnitTest {
             packageName = "com.aistudio.sciencelift.kxpvqr"
         )
         assertEquals(listOf("https://github.com/user/ScienceLift/releases/latest"), githubTargets)
+
+        val schemelessTargets = AppAccessAndUpdatePolicy.resolveUpdateLaunchTargets(
+            config = config.copy(githubReleaseUrl = "github.com/user/ScienceLift/releases/latest"),
+            installSource = InstallSource.GITHUB_APK,
+            packageName = "com.aistudio.sciencelift.kxpvqr"
+        )
+        assertEquals(listOf("https://github.com/user/ScienceLift/releases/latest"), schemelessTargets)
+
+        val fallbackTargets = AppAccessAndUpdatePolicy.resolveUpdateLaunchTargets(
+            config = config.copy(githubReleaseUrl = ""),
+            installSource = InstallSource.GITHUB_APK,
+            packageName = "com.aistudio.sciencelift.kxpvqr"
+        )
+        assertEquals(listOf(AppAccessAndUpdatePolicy.DEFAULT_GITHUB_RELEASES_URL), fallbackTargets)
+        assertEquals("", AppAccessAndUpdatePolicy.normalizeHttpUrl("javascript:alert(1)"))
     }
 
     @Test

@@ -64,8 +64,25 @@ sealed interface AccessGateState {
 
 object AppAccessAndUpdatePolicy {
     const val PLAY_STORE_PACKAGE = "com.android.vending"
+    const val DEFAULT_GITHUB_RELEASES_URL = "https://github.com/ajaytejareddy/ScienceLift/releases/latest"
 
     fun normalizeEmail(email: String?): String = email?.trim()?.lowercase().orEmpty()
+
+    /**
+     * Normalizes user-entered web URLs (auto-prepending https:// when a scheme is omitted)
+     * while strictly rejecting non-HTTP(S) schemes such as javascript:, file:, or content:.
+     */
+    fun normalizeHttpUrl(rawUrl: String?): String {
+        val cleaned = rawUrl?.trim()?.replace("\\s+".toRegex(), "").orEmpty()
+        if (cleaned.isBlank()) return ""
+        val lower = cleaned.lowercase()
+        return when {
+            lower.startsWith("https://") || lower.startsWith("http://") -> cleaned
+            lower.contains("://") || lower.startsWith("javascript:") || lower.startsWith("file:") || lower.startsWith("content:") -> ""
+            cleaned.contains('.') -> "https://$cleaned"
+            else -> ""
+        }
+    }
 
     fun isValidEmailAddress(email: String): Boolean {
         val clean = normalizeEmail(email)
@@ -123,12 +140,9 @@ object AppAccessAndUpdatePolicy {
                 listOf(marketUri, webPlayUri)
             }
             InstallSource.GITHUB_APK -> {
-                val githubUrl = config.githubReleaseUrl.trim()
-                if (githubUrl.startsWith("https://") || githubUrl.startsWith("http://")) {
-                    listOf(githubUrl)
-                } else {
-                    emptyList()
-                }
+                val githubUrl = normalizeHttpUrl(config.githubReleaseUrl)
+                    .ifBlank { DEFAULT_GITHUB_RELEASES_URL }
+                listOf(githubUrl)
             }
         }
     }
@@ -298,13 +312,19 @@ class AppAccessAndUpdateManager(context: Context) {
 
     suspend fun loadAdminClientConfig(): Result<ClientAppConfig> = try {
         val existing = fetchClientAppConfigOrNull()
-        Result.success(
-            existing ?: ClientAppConfig(
-                minVersionCode = BuildConfig.VERSION_CODE,
-                latestVersionCode = BuildConfig.VERSION_CODE,
-                latestVersionName = BuildConfig.VERSION_NAME
-            )
+        val resolved = existing?.let { cfg ->
+            if (cfg.githubReleaseUrl.isBlank()) {
+                cfg.copy(githubReleaseUrl = AppAccessAndUpdatePolicy.DEFAULT_GITHUB_RELEASES_URL)
+            } else {
+                cfg
+            }
+        } ?: ClientAppConfig(
+            minVersionCode = BuildConfig.VERSION_CODE,
+            latestVersionCode = BuildConfig.VERSION_CODE,
+            latestVersionName = BuildConfig.VERSION_NAME,
+            githubReleaseUrl = AppAccessAndUpdatePolicy.DEFAULT_GITHUB_RELEASES_URL
         )
+        Result.success(resolved)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -315,13 +335,15 @@ class AppAccessAndUpdateManager(context: Context) {
     suspend fun saveAdminClientConfig(config: ClientAppConfig): Result<Unit> {
         val path = "appConfig/client"
         return try {
+            val normalizedGithubUrl = AppAccessAndUpdatePolicy.normalizeHttpUrl(config.githubReleaseUrl)
+                .ifBlank { AppAccessAndUpdatePolicy.DEFAULT_GITHUB_RELEASES_URL }
             val payload = mapOf(
                 "minVersionCode" to config.minVersionCode.coerceIn(0, 1_000_000),
                 "latestVersionCode" to config.latestVersionCode.coerceIn(0, 1_000_000),
                 "latestVersionName" to config.latestVersionName.trim().take(40),
                 "releaseNotes" to config.releaseNotes.trim().take(500),
-                "githubReleaseUrl" to config.githubReleaseUrl.trim().take(400),
-                "playStoreUrl" to config.playStoreUrl.trim().take(400)
+                "githubReleaseUrl" to normalizedGithubUrl.take(400),
+                "playStoreUrl" to AppAccessAndUpdatePolicy.normalizeHttpUrl(config.playStoreUrl).take(400)
             )
             db.collection("appConfig").document("client").set(payload).await()
             Result.success(Unit)
@@ -347,13 +369,25 @@ class AppAccessAndUpdateManager(context: Context) {
                 packageName = context.packageName
             )
             for (url in targets) {
-                val launched = runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                val uri = Uri.parse(url)
+                val launchedBrowsable = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                            addCategory(Intent.CATEGORY_BROWSABLE)
+                        }
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     context.startActivity(intent)
                 }.isSuccess
-                if (launched) return true
+                if (launchedBrowsable) return true
+
+                val launchedFallback = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }.isSuccess
+                if (launchedFallback) return true
             }
             Log.w(TAG, "No launchable update target for $installSource (targets=$targets)")
             return false

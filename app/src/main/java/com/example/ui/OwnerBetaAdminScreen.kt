@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.AllowedEmailRecord
 import com.example.data.AppAccessAndUpdateManager
+import com.example.data.AppAccessAndUpdatePolicy
 import com.example.data.ClientAppConfig
 import com.example.ui.theme.LocalScienceLiftColors
 import kotlinx.coroutines.launch
@@ -404,7 +405,7 @@ fun OwnerBetaAdminScreen(
                                 value = githubUrlInput,
                                 onValueChange = { githubUrlInput = it },
                                 label = { Text("GitHub Releases URL (for APK installs)") },
-                                placeholder = { Text("https://github.com/your-user/ScienceLift/releases/latest") },
+                                placeholder = { Text(AppAccessAndUpdatePolicy.DEFAULT_GITHUB_RELEASES_URL) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -420,12 +421,16 @@ fun OwnerBetaAdminScreen(
                                 onClick = {
                                     scope.launch {
                                         isSaving = true
+                                        val normalizedUrl = AppAccessAndUpdatePolicy
+                                            .normalizeHttpUrl(githubUrlInput)
+                                            .ifBlank { AppAccessAndUpdatePolicy.DEFAULT_GITHUB_RELEASES_URL }
+                                        githubUrlInput = normalizedUrl
                                         val cfg = ClientAppConfig(
                                             minVersionCode = minVersionInput.toIntOrNull() ?: 0,
                                             latestVersionCode = latestVersionInput.toIntOrNull() ?: 0,
                                             latestVersionName = latestNameInput.trim(),
                                             releaseNotes = releaseNotesInput.trim(),
-                                            githubReleaseUrl = githubUrlInput.trim()
+                                            githubReleaseUrl = normalizedUrl
                                         )
                                         val res = manager.saveAdminClientConfig(cfg)
                                         res.onSuccess {

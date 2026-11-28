@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -259,11 +260,18 @@ private fun ScienceLiftAppRoot(
                 config = optionalUpdate.config,
                 installSource = optionalUpdate.installSource,
                 onUpdateNow = {
-                    AppAccessAndUpdateManager.openUpdateDestination(
+                    val opened = AppAccessAndUpdateManager.openUpdateDestination(
                         context = context,
                         config = optionalUpdate.config,
                         installSource = optionalUpdate.installSource
                     )
+                    if (!opened) {
+                        Toast.makeText(
+                            context,
+                            "Could not open update link. Check your browser or GitHub Releases URL.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 },
                 onDismiss = {
                     dismissedOptionalVersion = optionalUpdate.config.latestVersionCode
