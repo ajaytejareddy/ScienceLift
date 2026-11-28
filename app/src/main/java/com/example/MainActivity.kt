@@ -1,0 +1,534 @@
+package com.example
+
+import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.ExerciseDefinition
+import com.example.data.ExportService
+import com.example.data.NotificationHelper
+import com.example.data.PreferencesRepository
+import com.example.data.SocialVisibility
+import com.example.data.StarterCatalog
+import com.example.data.UnitSystem
+import com.example.data.configureAppCheck
+import com.example.data.currentWeekKey
+import com.example.data.signOutUser
+import com.example.ui.ActiveWorkoutScreen
+import com.example.ui.AiCoachScreen
+import com.example.ui.AuthScreen
+import com.example.ui.DashboardScreen
+import com.example.ui.ExerciseFormGuideScreen
+import com.example.ui.FriendsSocialScreen
+import com.example.ui.ProfileSettingsScreen
+import com.example.ui.ProgressAnalyticsScreen
+import com.example.ui.WorkoutCompletedDialog
+import com.example.ui.WorkoutDetailScreen
+import com.example.ui.WorkoutScheduleScreen
+import com.example.ui.theme.ScienceLiftTheme
+import com.example.ui.theme.ThemeMode
+import com.example.viewmodel.SocialViewModel
+import com.example.viewmodel.TrainingViewModel
+import com.example.viewmodel.UiState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+
+private enum class MainTab(val label: String, val icon: ImageVector) {
+    DASHBOARD("Dashboard", Icons.Default.Home),
+    WORKOUT("Workout", Icons.Default.FitnessCenter),
+    PROGRESS("Progress", Icons.Default.Insights),
+    FRIENDS("Friends", Icons.Default.Group),
+    PROFILE("Profile", Icons.Default.Person)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Configure Firebase App Check with launch intent before any UI or ViewModels
+        configureAppCheck(this, intent)
+
+        // Create notification channels cleanly on startup
+        NotificationHelper.createChannels(this)
+
+        enableEdgeToEdge()
+
+        setContent {
+            val prefs = remember { PreferencesRepository(applicationContext) }
+            val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.DARK)
+
+            ScienceLiftTheme(themeMode = themeMode) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    ScienceLiftAppRoot()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScienceLiftAppRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var isDemoMode by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+            if (auth.currentUser != null) {
+                isDemoMode = false
+            }
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    if (currentUser == null && !isDemoMode) {
+        AuthScreen(
+            onAuthSuccess = {
+                isDemoMode = false
+                currentUser = Firebase.auth.currentUser
+            },
+            onContinueDemo = { isDemoMode = true }
+        )
+    } else {
+        val uid = currentUser?.uid ?: "demo_local"
+        val demoActive = currentUser == null && isDemoMode
+        key("${uid}_${demoActive}") {
+            AuthenticatedScienceLiftApp(
+                currentUid = uid,
+                isDemoMode = demoActive,
+                onExitDemo = { isDemoMode = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedScienceLiftApp(
+    currentUid: String,
+    isDemoMode: Boolean,
+    onExitDemo: () -> Unit
+) {
+    val context = LocalContext.current
+    val application = context.applicationContext as Application
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val trainingVm: TrainingViewModel = viewModel(
+        key = "training_${currentUid}_${isDemoMode}",
+        factory = TrainingViewModel.factory(application, isDemoMode)
+    )
+    val socialVm: SocialViewModel = viewModel(
+        key = "social_${currentUid}_${isDemoMode}",
+        factory = SocialViewModel.factory(application, isDemoMode)
+    )
+
+    val profileState by trainingVm.userProfileState.collectAsStateWithLifecycle()
+    val programsState by trainingVm.programsState.collectAsStateWithLifecycle()
+    val exercisesState by trainingVm.exercisesState.collectAsStateWithLifecycle()
+    val workoutsState by trainingVm.workoutsState.collectAsStateWithLifecycle()
+    val aiReviewsState by trainingVm.aiReviewsState.collectAsStateWithLifecycle()
+    val activeProgram by trainingVm.activeProgram.collectAsStateWithLifecycle()
+    val analytics by trainingVm.analyticsState.collectAsStateWithLifecycle()
+    val activeDraft by trainingVm.activeDraft.collectAsStateWithLifecycle()
+    val completedSummary by trainingVm.completedSummary.collectAsStateWithLifecycle()
+    val themeMode by trainingVm.themeMode.collectAsStateWithLifecycle()
+    val restTimerAlert by trainingVm.restTimerAlertEnabled.collectAsStateWithLifecycle()
+    val hapticCue by trainingVm.hapticCueEnabled.collectAsStateWithLifecycle()
+    val statusMessage by trainingVm.statusMessage.collectAsStateWithLifecycle()
+    val initError by trainingVm.initError.collectAsStateWithLifecycle()
+    val aiGenerating by trainingVm.aiReviewGenerating.collectAsStateWithLifecycle()
+    val aiReviewError by trainingVm.aiReviewError.collectAsStateWithLifecycle()
+    val coachChatState by trainingVm.coachChatState.collectAsStateWithLifecycle()
+    val coachHistory by trainingVm.coachHistory.collectAsStateWithLifecycle()
+
+    val friendsFeedState by socialVm.friendsFeedState.collectAsStateWithLifecycle()
+    val communityFeedState by socialVm.communityFeedState.collectAsStateWithLifecycle()
+    val friendProfiles by socialVm.friendProfiles.collectAsStateWithLifecycle()
+    val selectedPostForComments by socialVm.selectedPostForComments.collectAsStateWithLifecycle()
+    val activeCommentsState by socialVm.activeCommentsState.collectAsStateWithLifecycle()
+    val socialMessage by socialVm.socialMessage.collectAsStateWithLifecycle()
+
+    val profile = (profileState as? UiState.Success)?.data
+    val programs = (programsState as? UiState.Success)?.data.orEmpty()
+    val exercises = (exercisesState as? UiState.Success)?.data.orEmpty()
+    val workouts = (workoutsState as? UiState.Success)?.data.orEmpty()
+    val aiReviews = (aiReviewsState as? UiState.Success)?.data.orEmpty()
+    val friendsFeed = (friendsFeedState as? UiState.Success)?.data.orEmpty()
+    val communityFeed = (communityFeedState as? UiState.Success)?.data.orEmpty()
+    val comments = (activeCommentsState as? UiState.Success)?.data.orEmpty()
+    val unitSystem = UnitSystem.safeValueOf(profile?.unitSystem)
+
+    var selectedTab by remember { mutableStateOf(MainTab.WORKOUT) }
+    var selectedDetailDayKey by remember { mutableStateOf<String?>(null) }
+    var showActiveWorkout by remember { mutableStateOf(false) }
+    var showAiCoach by remember { mutableStateOf(false) }
+    var formGuideExerciseRef by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(profile?.friendUids) {
+        val uids = profile?.friendUids.orEmpty()
+        socialVm.loadFriendProfiles(uids)
+    }
+
+    LaunchedEffect(statusMessage) {
+        statusMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            trainingVm.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(socialMessage) {
+        socialMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            socialVm.clearMessage()
+        }
+    }
+
+    LaunchedEffect(initError) {
+        initError?.let {
+            snackbarHostState.showSnackbar(it)
+        }
+    }
+
+    // Top-most overlay: Exercise Form Guide & History (return preserves Active Workout or Workout Detail)
+    formGuideExerciseRef?.let { (exId, exName) ->
+        val matchedExercise = exercises.firstOrNull {
+            (exId.isNotBlank() && it.id == exId) || it.name.equals(exName, ignoreCase = true)
+        } ?: StarterCatalog.defaultExercises(currentUid).firstOrNull {
+            (exId.isNotBlank() && it.id == exId) || it.name.equals(exName, ignoreCase = true)
+        } ?: ExerciseDefinition(
+            id = exId,
+            userId = currentUid,
+            name = exName,
+            primaryMuscle = "Chest",
+            youtubeUrl = StarterCatalog.defaultYoutubeUrlFor(exId, exName)
+        )
+        ExerciseFormGuideScreen(
+            exercise = matchedExercise,
+            workouts = workouts,
+            unitSystem = unitSystem,
+            onSaveExercise = { updated ->
+                val isNew = exercises.none { it.id == updated.id && updated.id.isNotBlank() }
+                trainingVm.saveCustomExercise(updated, isNew = isNew)
+            },
+            onBack = { formGuideExerciseRef = null }
+        )
+        return
+    }
+
+    // Full-screen overlay routes (with BackHandler inside each screen)
+    if (showActiveWorkout && activeDraft != null) {
+        ActiveWorkoutScreen(
+            draft = activeDraft!!,
+            unitSystem = unitSystem,
+            exerciseLibrary = exercises,
+            onMinimize = { showActiveWorkout = false },
+            onFinish = {
+                trainingVm.finishActiveWorkout()
+                showActiveWorkout = false
+            },
+            onDiscard = {
+                trainingVm.discardActiveWorkout()
+                showActiveWorkout = false
+            },
+            onToggleExpand = trainingVm::toggleExerciseExpanded,
+            onUpdateNotes = trainingVm::updateExerciseNotes,
+            onUpdateSet = trainingVm::updateSetWeightReps,
+            onCompleteSetWithEffort = trainingVm::completeSetWithEffort,
+            onUncheckSet = trainingVm::uncheckSet,
+            onAddSet = trainingVm::addSetToActiveExercise,
+            onAddExercise = trainingVm::addExerciseToActiveWorkout,
+            onSaveNewExercise = { trainingVm.saveCustomExercise(it, isNew = true) },
+            onStartRest = trainingVm::startRestTimer,
+            onAdjustRest = trainingVm::adjustRestTimer,
+            onStopRest = trainingVm::stopRestTimer,
+            onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
+        )
+        return
+    }
+
+    if (showAiCoach) {
+        AiCoachScreen(
+            reviews = aiReviews,
+            isGeneratingReview = aiGenerating,
+            reviewError = aiReviewError,
+            chatHistory = coachHistory,
+            chatState = coachChatState,
+            onGenerateReview = trainingVm::generateAiProgressReview,
+            onApplyRecommendation = trainingVm::applyAiRecommendation,
+            onAskCoach = trainingVm::askAiCoach,
+            onBack = { showAiCoach = false }
+        )
+        return
+    }
+
+    val selectedDayTemplate = selectedDetailDayKey?.let { key ->
+        activeProgram?.days?.firstOrNull { it.dayKey == key }
+    }
+    if (selectedDayTemplate != null) {
+        val thisWeek = currentWeekKey()
+        val isDoneThisWeek = workouts.any { it.weekKey == thisWeek && it.dayKey == selectedDayTemplate.dayKey }
+        WorkoutDetailScreen(
+            day = selectedDayTemplate,
+            isCompletedThisWeek = isDoneThisWeek,
+            unitSystem = unitSystem,
+            exerciseLibrary = exercises,
+            onBack = { selectedDetailDayKey = null },
+            onStartWorkout = {
+                trainingVm.startWorkoutFromDay(selectedDayTemplate)
+                selectedDetailDayKey = null
+                showActiveWorkout = true
+            },
+            onUpdateDay = trainingVm::updateDayInActiveProgram,
+            onSaveNewExercise = { trainingVm.saveCustomExercise(it, isNew = true) },
+            onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
+        )
+        return
+    }
+
+    // Adaptive Main Shell: NavigationBar on phones, NavigationRail on tablets/foldables
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        MainTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        MainTab.entries.forEach { tab ->
+                            NavigationRailItem(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) }
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (profileState is UiState.Loading && programsState is UiState.Loading) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        when (selectedTab) {
+                            MainTab.DASHBOARD -> DashboardScreen(
+                                profile = profile,
+                                activeProgram = activeProgram,
+                                analytics = analytics,
+                                latestReview = aiReviews.firstOrNull(),
+                                unitSystem = unitSystem,
+                                onStartWorkoutDay = { day ->
+                                    trainingVm.startWorkoutFromDay(day)
+                                    showActiveWorkout = true
+                                },
+                                onOpenScheduleTab = { selectedTab = MainTab.WORKOUT },
+                                onOpenProgressTab = { selectedTab = MainTab.PROGRESS },
+                                onOpenAiCoach = { showAiCoach = true }
+                            )
+
+                            MainTab.WORKOUT -> WorkoutScheduleScreen(
+                                activeProgram = activeProgram,
+                                allPrograms = programs,
+                                workouts = workouts,
+                                aiReviews = aiReviews,
+                                hasActiveDraft = activeDraft != null,
+                                onResumeActiveWorkout = { showActiveWorkout = true },
+                                onSelectDay = { day -> selectedDetailDayKey = day.dayKey },
+                                onStartDayWorkout = { day ->
+                                    trainingVm.startWorkoutFromDay(day)
+                                    showActiveWorkout = true
+                                },
+                                onSwitchProgram = { progId ->
+                                    trainingVm.updateProfileSettings(activeProgramId = progId)
+                                },
+                                onCreateCustomProgram = trainingVm::createCustomProgram,
+                                onLogRestActivity = trainingVm::logRestDayActivity,
+                                onOpenAiCoach = { showAiCoach = true }
+                            )
+
+                            MainTab.PROGRESS -> ProgressAnalyticsScreen(
+                                analytics = analytics,
+                                workouts = workouts,
+                                unitSystem = unitSystem,
+                                onShareSession = { session ->
+                                    if (profile != null) {
+                                        socialVm.shareWorkoutToFeed(
+                                            profile = profile,
+                                            session = session,
+                                            caption = "Logged ${session.title} — ${session.prCount} PRs!",
+                                            visibility = SocialVisibility.FRIENDS
+                                        )
+                                        selectedTab = MainTab.FRIENDS
+                                    }
+                                },
+                                onDeleteSession = trainingVm::deleteWorkoutSession
+                            )
+
+                            MainTab.FRIENDS -> FriendsSocialScreen(
+                                currentUid = currentUid,
+                                profile = profile,
+                                activeProgram = activeProgram,
+                                latestWorkout = workouts.firstOrNull(),
+                                friendProfiles = friendProfiles,
+                                friendsFeed = friendsFeed,
+                                communityFeed = communityFeed,
+                                selectedPostForComments = selectedPostForComments,
+                                comments = comments,
+                                unitSystem = unitSystem,
+                                onAddFriendCode = { code ->
+                                    socialVm.addFriendByCode(code, profile?.friendUids.orEmpty())
+                                },
+                                onShareWorkout = { session, caption, vis ->
+                                    profile?.let { socialVm.shareWorkoutToFeed(it, session, caption, vis) }
+                                },
+                                onShareRoutine = { prog, caption, vis ->
+                                    profile?.let { socialVm.shareProgramToFeed(it, prog, caption, vis) }
+                                },
+                                onToggleKudos = socialVm::toggleKudos,
+                                onOpenComments = socialVm::selectPostForComments,
+                                onPostComment = { post, txt ->
+                                    socialVm.postComment(post, profile?.displayName ?: "Athlete", txt)
+                                },
+                                onCloneRoutine = { post -> socialVm.cloneRoutineFromPost(post, currentUid) },
+                                onDeletePost = socialVm::deletePost,
+                                isDemoMode = isDemoMode,
+                                onSwitchToGoogleSignIn = onExitDemo
+                            )
+
+                            MainTab.PROFILE -> ProfileSettingsScreen(
+                                profile = profile,
+                                programs = programs,
+                                exercises = exercises,
+                                workouts = workouts,
+                                themeMode = themeMode,
+                                restTimerAlert = restTimerAlert,
+                                hapticCue = hapticCue,
+                                onSetThemeMode = trainingVm::setThemeMode,
+                                onSetRestTimerAlert = trainingVm::setRestTimerAlert,
+                                onSetHapticCue = trainingVm::setHapticCue,
+                                onUpdateGoal = { g -> trainingVm.updateProfileSettings(goal = g) },
+                                onUpdateUnit = { u -> trainingVm.updateProfileSettings(unitSystem = u) },
+                                onUpdateReminders = { enabled, hr, min, days ->
+                                    trainingVm.updateProfileSettings(
+                                        reminderEnabled = enabled,
+                                        reminderHour = hr,
+                                        reminderMinute = min,
+                                        reminderDays = days
+                                    )
+                                },
+                                onSaveCustomExercise = { def -> trainingVm.saveCustomExercise(def, isNew = true) },
+                                onFeedback = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onSignOut = {
+                                    if (isDemoMode) onExitDemo() else signOutUser(credentialManager, scope)
+                                },
+                                isDemoMode = isDemoMode
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Post-workout Celebration & Social Share Dialog
+    completedSummary?.let { summary ->
+        WorkoutCompletedDialog(
+            session = summary,
+            unitSystem = unitSystem,
+            onShareToFriends = {
+                profile?.let { p ->
+                    socialVm.shareWorkoutToFeed(
+                        profile = p,
+                        session = summary,
+                        caption = "Crushed ${summary.title}! ${summary.prCount} new PRs logged on ScienceLift.",
+                        visibility = SocialVisibility.FRIENDS
+                    )
+                }
+                trainingVm.clearCompletedSummary()
+                selectedTab = MainTab.FRIENDS
+            },
+            onShareExternal = {
+                ExportService.shareTextSummary(
+                    context = context,
+                    title = "ScienceLift Workout Complete",
+                    text = "Completed ${summary.title} (${(summary.durationSeconds / 60).coerceAtLeast(1)} min, ${summary.totalVolumeLbs.toInt()} lbs volume, ${summary.prCount} PRs) on ScienceLift!"
+                )
+                trainingVm.clearCompletedSummary()
+            },
+            onDismiss = { trainingVm.clearCompletedSummary() }
+        )
+    }
+}

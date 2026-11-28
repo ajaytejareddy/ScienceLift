@@ -1,0 +1,144 @@
+package com.example.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object ExportService {
+
+    private val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+
+    private fun csvEscape(value: String): String {
+        val needsQuote = value.contains(',') || value.contains('"') || value.contains('\n')
+        return if (needsQuote) "\"${value.replace("\"", "\"\"")}\"" else value
+    }
+
+    fun buildCsv(sessions: List<WorkoutSession>, unitSystem: UnitSystem): String {
+        val sb = StringBuilder()
+        sb.appendLine("date_iso,week_key,workout_title,focus,activity_type,duration_min,exercise,muscle_group,set_number,weight_${unitSystem.suffix.lowercase()},reps,effort,est_1rm_${unitSystem.suffix.lowercase()},is_pr,notes")
+        sessions.forEach { s ->
+            val dateStr = s.createdAt?.toDate()?.let { isoFormat.format(it) } ?: isoFormat.format(Date())
+            val durationMin = (s.durationSeconds / 60).coerceAtLeast(1)
+            if (s.exercises.isEmpty()) {
+                sb.appendLine(
+                    listOf(
+                        dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
+                        durationMin.toString(), "", "", "0", "0", "0", "", "0", "false", s.notes.orEmpty()
+                    ).joinToString(",") { csvEscape(it) }
+                )
+            } else {
+                s.exercises.forEach { ex ->
+                    ex.sets.forEach { set ->
+                        val weightDisplay = unitSystem.formatWeight(set.weightLbs)
+                        val oneRmDisplay = unitSystem.formatWeight(set.estimatedOneRm())
+                        sb.appendLine(
+                            listOf(
+                                dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
+                                durationMin.toString(), ex.name, ex.primaryMuscle,
+                                set.setNumber.toString(), weightDisplay, set.reps.toString(),
+                                set.effortLevel, oneRmDisplay, set.hitPr.toString(), ex.notes
+                            ).joinToString(",") { csvEscape(it) }
+                        )
+                    }
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    fun buildJson(
+        profile: UserProfile?,
+        programs: List<WorkoutProgram>,
+        sessions: List<WorkoutSession>,
+        unitSystem: UnitSystem
+    ): String {
+        val root = JSONObject().apply {
+            put("app", "ScienceLift")
+            put("exportedAt", isoFormat.format(Date()))
+            put("unitSystem", unitSystem.name)
+            put("athlete", profile?.displayName ?: "Athlete")
+            put("goal", profile?.goal ?: FitnessGoal.LOSE_FAT.name)
+            put("programsCount", programs.size)
+            put("workoutsCount", sessions.size)
+        }
+        val workoutsArray = JSONArray()
+        sessions.forEach { s ->
+            val sessionJson = JSONObject().apply {
+                put("id", s.id)
+                put("dateIso", s.createdAt?.toDate()?.let { isoFormat.format(it) } ?: isoFormat.format(Date()))
+                put("weekKey", s.weekKey)
+                put("dayKey", s.dayKey)
+                put("title", s.title)
+                put("focusSubtitle", s.focusSubtitle)
+                put("activityType", s.activityType)
+                put("durationSeconds", s.durationSeconds)
+                put("totalVolumeLbs", s.totalVolumeLbs)
+                put("prCount", s.prCount)
+                put("notes", s.notes.orEmpty())
+            }
+            val exArray = JSONArray()
+            s.exercises.forEach { ex ->
+                val exJson = JSONObject().apply {
+                    put("name", ex.name)
+                    put("primaryMuscle", ex.primaryMuscle)
+                    put("notes", ex.notes)
+                    put("hitPr", ex.hitPr)
+                }
+                val setArray = JSONArray()
+                ex.sets.forEach { set ->
+                    setArray.put(JSONObject().apply {
+                        put("setNumber", set.setNumber)
+                        put("weightLbs", set.weightLbs)
+                        put("reps", set.reps)
+                        put("effortLevel", set.effortLevel)
+                        put("completed", set.completed)
+                        put("estimatedOneRmLbs", set.estimatedOneRm())
+                        put("hitPr", set.hitPr)
+                    })
+                }
+                exJson.put("sets", setArray)
+                exArray.put(exJson)
+            }
+            sessionJson.put("exercises", exArray)
+            workoutsArray.put(sessionJson)
+        }
+        root.put("workouts", workoutsArray)
+        return root.toString(2)
+    }
+
+    fun writeToUri(context: Context, uri: Uri, content: String): Result<Unit> = runCatching {
+        context.contentResolver.openOutputStream(uri)?.use { stream ->
+            stream.write(content.toByteArray(Charsets.UTF_8))
+        } ?: error("Unable to open destination file.")
+    }
+
+    fun shareFile(context: Context, fileName: String, mimeType: String, content: String): Result<Unit> = runCatching {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, fileName)
+        file.writeText(content, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "ScienceLift Workout Health Export")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Export ScienceLift Data"))
+    }
+
+    fun shareTextSummary(context: Context, title: String, text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share Workout Summary"))
+    }
+}

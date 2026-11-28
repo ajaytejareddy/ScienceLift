@@ -1,0 +1,60 @@
+package com.example.viewmodel
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+sealed interface AiStreamState {
+    data object Idle : AiStreamState
+    data object Loading : AiStreamState
+    data class Streaming(val text: String) : AiStreamState
+    data class Success(val text: String) : AiStreamState
+    data class Error(val message: String) : AiStreamState
+}
+
+data class ActiveWorkoutDraft(
+    val programId: String,
+    val dayKey: String,
+    val title: String,
+    val focusSubtitle: String,
+    val startedAtMillis: Long = System.currentTimeMillis(),
+    val elapsedSeconds: Int = 0,
+    val exercises: List<LoggedExerciseDraft> = emptyList(),
+    val restTimerRemainingSec: Int = 0,
+    val restTimerTotalSec: Int = 0,
+    val restTimerExerciseName: String = "",
+    val sessionNotes: String = ""
+)
+
+data class LoggedExerciseDraft(
+    val exerciseId: String,
+    val name: String,
+    val primaryMuscle: String,
+    val thumbnailKey: String,
+    val restSeconds: Int,
+    val targetRepRange: String = "",
+    val targetMinReps: Int = 8,
+    val notes: String = "",
+    val expanded: Boolean = false,
+    val historicalBest1Rm: Double = 0.0,
+    val previousSets: List<com.example.data.LoggedSet> = emptyList(),
+    val sets: List<com.example.data.LoggedSet> = emptyList()
+) {
+    val hitPr: Boolean get() = sets.any { it.hitPr }
+    val allDone: Boolean get() = sets.isNotEmpty() && sets.all { it.completed }
+}
+
+data class WeeklyAnalyticsSnapshot(
+    val workoutsThisWeek: Int = 0,
+    val scheduledWorkoutsThisWeek: Int = 5,
+    val totalWorkoutsAllTime: Int = 0,
+    val totalVolumeLbsAllTime: Double = 0.0,
+    val streakDays: Int = 0,
+    val totalPrs: Int = 0,
+    val weeklyVolumeBars: List<Pair<String, Double>> = emptyList(),
+    val muscleWeeklySets: Map<String, Int> = emptyMap(),
+    val exerciseOneRmHistory: Map<String, List<Pair<String, Double>>> = emptyMap(),
+    val exerciseBestPrs: List<Triple<String, Double, String>> = emptyList()
+)

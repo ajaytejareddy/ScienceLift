@@ -1,0 +1,6 @@
+{
+  "name": "ScienceLift",
+  "description": "Science-based strength training tracker with custom routines, live workout logging, visual analytics, Gemini AI adaptive progress reviews, friends feed, CSV/JSON health export, and workout reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

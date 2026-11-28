@@ -1,0 +1,209 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user training preferences, active program, friend UIDs, and reminder configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "photoUrl": { "type": "string", "description": "Optional profile photo URL." },
+        "friendCode": { "type": "string", "description": "Unique shareable friend code (e.g. SL-7K4M)." },
+        "goal": { "type": "string", "enum": ["LOSE_FAT", "BUILD_MUSCLE", "STRENGTH"], "description": "Primary fitness goal." },
+        "activeProgramId": { "type": "string", "description": "ID of the active weekly program." },
+        "unitSystem": { "type": "string", "enum": ["LBS", "KG"], "description": "Weight unit preference." },
+        "friendUids": { "type": "array", "description": "Bounded list of connected friend UIDs (max 50)." },
+        "reminderEnabled": { "type": "boolean", "description": "Whether workout reminders are enabled." },
+        "reminderHour": { "type": "integer", "description": "Reminder hour (0-23)." },
+        "reminderMinute": { "type": "integer", "description": "Reminder minute (0-59)." },
+        "reminderDays": { "type": "array", "description": "Days of week for reminders (e.g. MON, TUE)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "friendCode", "goal", "activeProgramId", "unitSystem", "friendUids", "reminderEnabled", "reminderHour", "reminderMinute", "reminderDays", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public lifter stats card visible to connected friends.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Public display name." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL." },
+        "friendCode": { "type": "string", "description": "Shareable friend code." },
+        "goal": { "type": "string", "enum": ["LOSE_FAT", "BUILD_MUSCLE", "STRENGTH"] },
+        "totalWorkouts": { "type": "integer", "description": "Total completed workouts." },
+        "totalVolumeLbs": { "type": "number", "description": "Cumulative training tonnage in lbs." },
+        "currentStreakDays": { "type": "integer", "description": "Current active training streak in days." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "friendCode", "goal", "totalWorkouts", "totalVolumeLbs", "currentStreakDays", "createdAt", "updatedAt"]
+    },
+    "FriendCodeEntry": {
+      "title": "FriendCodeEntry",
+      "description": "O(1) lookup document mapping a unique friend code to a user's UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Owner display name." },
+        "friendCode": { "type": "string", "description": "Friend code matching the document ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "friendCode", "createdAt", "updatedAt"]
+    },
+    "WorkoutProgram": {
+      "title": "WorkoutProgram",
+      "description": "Configurable weekly split program (e.g. 5-Day ULPPL) with MON-SUN day templates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID." },
+        "name": { "type": "string", "description": "Program title." },
+        "phaseLabel": { "type": "string", "description": "Phase subtitle (e.g. Phase 2 • Lose Fat)." },
+        "goal": { "type": "string", "enum": ["LOSE_FAT", "BUILD_MUSCLE", "STRENGTH"] },
+        "days": { "type": "array", "description": "Ordered 7-day schedule array of DayTemplate maps." },
+        "custom": { "type": "boolean", "description": "Whether created/cloned by user." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "name", "phaseLabel", "goal", "days", "custom", "createdAt", "updatedAt"]
+    },
+    "ExerciseDefinition": {
+      "title": "ExerciseDefinition",
+      "description": "Configurable exercise entry in the user's catalog.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "primaryMuscle": { "type": "string" },
+        "secondaryMuscles": { "type": "array" },
+        "equipment": { "type": "string" },
+        "unilateral": { "type": "boolean" },
+        "defaultRestSeconds": { "type": "integer" },
+        "thumbnailKey": { "type": "string" },
+        "custom": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "youtubeUrl": { "type": "string", "description": "Optional YouTube video or playlist URL for form demonstration." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "name", "primaryMuscle", "secondaryMuscles", "equipment", "unilateral", "defaultRestSeconds", "thumbnailKey", "custom", "notes", "createdAt", "updatedAt"]
+    },
+    "WorkoutSession": {
+      "title": "WorkoutSession",
+      "description": "Completed resistance workout or rest-day light activity log with full sets and RPE.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "programId": { "type": "string" },
+        "dayKey": { "type": "string", "description": "Day abbreviation MON..SUN." },
+        "weekKey": { "type": "string", "description": "ISO week key e.g. 2026-W48." },
+        "title": { "type": "string" },
+        "focusSubtitle": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "totalVolumeLbs": { "type": "number" },
+        "prCount": { "type": "integer" },
+        "activityType": { "type": "string", "enum": ["STRENGTH", "CARDIO", "MOBILITY"] },
+        "exercises": { "type": "array", "description": "Logged exercise maps containing set lists." },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "programId", "dayKey", "weekKey", "title", "focusSubtitle", "durationSeconds", "totalVolumeLbs", "prCount", "activityType", "exercises", "createdAt", "updatedAt"]
+    },
+    "AiProgressReview": {
+      "title": "AiProgressReview",
+      "description": "Structured Gemini AI adaptive progress review and training recommendations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "headline": { "type": "string" },
+        "summary": { "type": "string" },
+        "readinessScore": { "type": "integer" },
+        "recommendations": { "type": "array", "description": "List of structured progressive overload recommendation maps." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "headline", "summary", "readinessScore", "recommendations", "createdAt", "updatedAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Shared workout summary, PR milestone, or cloneable routine posted to friends or community feed.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "postType": { "type": "string", "enum": ["WORKOUT_SUMMARY", "PR_MILESTONE", "ROUTINE_SHARE"] },
+        "workoutTitle": { "type": "string" },
+        "caption": { "type": "string" },
+        "totalVolumeLbs": { "type": "number" },
+        "durationMinutes": { "type": "integer" },
+        "prCount": { "type": "integer" },
+        "muscleTags": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["FRIENDS", "COMMUNITY"] },
+        "audienceUids": { "type": "array" },
+        "kudosUids": { "type": "array" },
+        "commentCount": { "type": "integer" },
+        "routineSnapshot": { "type": "object", "description": "Optional native map of a cloneable WorkoutProgram." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["authorId", "authorName", "postType", "workoutTitle", "caption", "totalVolumeLbs", "durationMinutes", "prCount", "muscleTags", "visibility", "audienceUids", "kudosUids", "commentCount", "createdAt", "updatedAt"]
+    },
+    "SocialComment": {
+      "title": "SocialComment",
+      "description": "Encouragement comment on a shared social post.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "postAuthorId": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["FRIENDS", "COMMUNITY"] },
+        "audienceUids": { "type": "array" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["authorId", "authorName", "postAuthorId", "visibility", "audienceUids", "text", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings, friend list, and active program configuration."
+    },
+    "/publicProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII training stats visible to friends."
+    },
+    "/friendCodes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCodeEntry" },
+      "description": "Direct friend code lookup table."
+    },
+    "/users/{userId}/programs/{programId}": {
+      "schema": { "$ref": "#/entities/WorkoutProgram" },
+      "description": "User's science-based and custom weekly training programs."
+    },
+    "/users/{userId}/exercises/{exerciseId}": {
+      "schema": { "$ref": "#/entities/ExerciseDefinition" },
+      "description": "User's configurable exercise catalog."
+    },
+    "/users/{userId}/workouts/{workoutId}": {
+      "schema": { "$ref": "#/entities/WorkoutSession" },
+      "description": "Completed workout history and rest-day activities."
+    },
+    "/users/{userId}/insights/{insightId}": {
+      "schema": { "$ref": "#/entities/AiProgressReview" },
+      "description": "Saved Gemini AI adaptive progress reviews."
+    },
+    "/socialPosts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Shared workouts, PRs, and cloneable routines."
+    },
+    "/socialPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/SocialComment" },
+      "description": "Comments on shared social posts."
+    }
+  }
+}
