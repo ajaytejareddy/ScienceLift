@@ -173,20 +173,68 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           RELEASE_EXISTS: ${{ steps.version.outputs.release_exists }}
         run: |
+          python3 - <<'EOF'
+          import os, re
+
+          version_name = os.environ["VERSION_NAME"]
+          version_code = os.environ["VERSION_CODE"]
+          changelog_notes = ""
+
+          if os.path.isfile("CHANGELOG.md"):
+              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+                  lines = f.read().splitlines()
+
+              header_pattern = re.compile(
+                  rf"^##\s+\[?v?{re.escape(version_name)}\]?(?:\s|-|$)",
+                  re.IGNORECASE,
+              )
+              capturing = False
+              captured = []
+              for line in lines:
+                  if not capturing:
+                      if header_pattern.match(line):
+                          capturing = True
+                      continue
+                  if line.startswith("## "):
+                      break
+                  captured.append(line)
+
+              changelog_notes = "\n".join(captured).strip()
+
+          downloads_block = (
+              f"### Downloads (v{version_name} · build {version_code})\n"
+              f"- **ScienceLift-v{version_name}.apk** — Installable Android APK\n"
+              f"- **ScienceLift-v{version_name}-source.zip** — Clean source code archive\n"
+          )
+
+          has_custom_notes = bool(changelog_notes)
+          if has_custom_notes:
+              body = f"{changelog_notes}\n\n---\n\n{downloads_block}"
+          else:
+              body = (
+                  f"Automated release for ScienceLift **v{version_name}** (build {version_code}).\n\n"
+                  f"{downloads_block}"
+              )
+
+          with open("release_assets/notes.md", "w", encoding="utf-8") as out:
+              out.write(body)
+
+          with open("release_assets/has_custom_notes.txt", "w", encoding="utf-8") as flag:
+              flag.write("true" if has_custom_notes else "false")
+          EOF
+
           APK_FILE="release_assets/ScienceLift-v${VERSION_NAME}.apk"
           ZIP_FILE="release_assets/ScienceLift-v${VERSION_NAME}-source.zip"
+          HAS_CUSTOM_NOTES=$(cat release_assets/has_custom_notes.txt)
 
           if [ "$RELEASE_EXISTS" = "true" ]; then
             gh release upload "$TAG" "$APK_FILE" "$ZIP_FILE" --clobber
+            gh release edit "$TAG" --notes-file release_assets/notes.md
+          elif [ "$HAS_CUSTOM_NOTES" = "true" ]; then
+            gh release create "$TAG" "$APK_FILE" "$ZIP_FILE" \
+              --title "ScienceLift v${VERSION_NAME}" \
+              --notes-file release_assets/notes.md
           else
-            cat > release_assets/notes.md <<EOF
-          Automated release for ScienceLift **v${VERSION_NAME}** (versionCode ${VERSION_CODE}).
-
-          ### Included Downloads
-          - **ScienceLift-v${VERSION_NAME}.apk** — Installable Android APK
-          - **ScienceLift-v${VERSION_NAME}-source.zip** — Clean source code archive
-          EOF
-            sed -i 's/^          //' release_assets/notes.md
             gh release create "$TAG" "$APK_FILE" "$ZIP_FILE" \
               --title "ScienceLift v${VERSION_NAME}" \
               --notes-file release_assets/notes.md \
