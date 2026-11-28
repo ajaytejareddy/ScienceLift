@@ -41,7 +41,6 @@ jobs:
           version_code = code_match.group(1)
           tag = f"v{version_name}"
 
-          # Check if this release tag already exists on GitHub
           exists = subprocess.run(
               ["gh", "release", "view", tag],
               stdout=subprocess.DEVNULL,
@@ -66,12 +65,70 @@ jobs:
         run: |
           echo "Release ${{ steps.version.outputs.tag }} already exists. Bump versionName in app/build.gradle.kts to publish a new release."
 
+      - name: Restore Firebase google-services.json
+        if: steps.version.outputs.should_release == 'true'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'EOF'
+          import base64, json, os, sys
+
+          target = "app/google-services.json"
+          if os.path.isfile(target):
+              print("Using app/google-services.json already present in workspace.")
+              sys.exit(0)
+
+          secret_val = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          if not secret_val:
+              print(
+                  "::error::Missing app/google-services.json. Add a GitHub Actions repository secret named GOOGLE_SERVICES_JSON containing the contents of app/google-services.json (from AI Studio).",
+                  file=sys.stderr
+              )
+              sys.exit(1)
+
+          # Support either raw JSON or base64-encoded JSON in the GitHub Secret
+          if secret_val.startswith("{"):
+              decoded = secret_val
+          else:
+              decoded = base64.b64decode(secret_val).decode("utf-8")
+
+          # Validate valid JSON before writing
+          json.loads(decoded)
+          with open(target, "w", encoding="utf-8") as f:
+              f.write(decoded)
+          print("Restored app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          EOF
+
       - name: Set up JDK 21
         if: steps.version.outputs.should_release == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Restore or generate debug signing keystore
+        if: steps.version.outputs.should_release == 'true'
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > debug.keystore
+            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '\n\r ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            echo "Restored debug.keystore from repository debug.keystore.base64."
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "::warning::Generated a temporary debug.keystore because DEBUG_KEYSTORE_BASE64 secret was not set. Add DEBUG_KEYSTORE_BASE64 to match your Firebase SHA-1 fingerprint for Google Sign-In."
+          fi
 
       - name: Accept Android SDK licenses
         if: steps.version.outputs.should_release == 'true'
@@ -86,13 +143,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-
-      - name: Restore signing keystore
-        if: steps.version.outputs.should_release == 'true'
-        run: |
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-          fi
 
       - name: Build installable APK
         if: steps.version.outputs.should_release == 'true'
