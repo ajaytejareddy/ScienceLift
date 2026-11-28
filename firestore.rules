@@ -406,7 +406,11 @@ service cloud.firestore {
                          incoming().keys().hasAll(['authorId', 'authorName', 'postAuthorId', 'visibility', 'audienceUids', 'text', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['authorId', 'authorName', 'postAuthorId', 'visibility', 'audienceUids', 'text', 'createdAt', 'updatedAt']) &&
                          isValidSocialComment(incoming()) &&
-                         exists(/databases/$(database)/documents/socialPosts/$(postId));
+                         exists(/databases/$(database)/documents/socialPosts/$(postId)) &&
+                         canViewSocialPost(get(/databases/$(database)/documents/socialPosts/$(postId)).data) &&
+                         incoming().postAuthorId == get(/databases/$(database)/documents/socialPosts/$(postId)).data.authorId &&
+                         incoming().visibility == get(/databases/$(database)/documents/socialPosts/$(postId)).data.visibility &&
+                         incoming().audienceUids == get(/databases/$(database)/documents/socialPosts/$(postId)).data.audienceUids;
 
         allow update: if false;
 

@@ -61,7 +61,8 @@ import com.example.ui.theme.LocalScienceLiftColors
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
-    onContinueDemo: () -> Unit
+    onContinueDemo: () -> Unit,
+    suppressAutoSignIn: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -70,14 +71,16 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val ext = LocalScienceLiftColors.current
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { },
-            scope = scope
-        )
+    LaunchedEffect(suppressAutoSignIn) {
+        if (!suppressAutoSignIn) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = { },
+                scope = scope
+            )
+        }
     }
 
     Box(

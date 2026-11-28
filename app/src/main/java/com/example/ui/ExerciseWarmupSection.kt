@@ -273,18 +273,32 @@ internal fun ExerciseWarmupSection(
                             var repsText by remember(exercise.exerciseId, wSet.setNumber) {
                                 mutableStateOf(if (wSet.reps > 0) wSet.reps.toString() else "")
                             }
+                            var lastUserWeightLbs by remember(exercise.exerciseId, wSet.setNumber, unitSystem) {
+                                mutableStateOf<Double?>(null)
+                            }
+                            var lastUserReps by remember(exercise.exerciseId, wSet.setNumber) {
+                                mutableStateOf<Int?>(null)
+                            }
 
-                            // Keep inputs synced when Auto Ramp, set removal, or one-tap completion updates state
+                            // Sync inputs only when external state changes (Auto Ramp, set removal, completion)
+                            // without overwriting fine decimals mid-keystroke in KG or LBS mode.
                             LaunchedEffect(wSet.completed, wSet.weightLbs, wSet.reps, unitSystem) {
-                                val expectedWeight = if (wSet.weightLbs > 0.0) unitSystem.formatWeight(wSet.weightLbs) else ""
-                                val currentLbs = weightText.toDoubleOrNull()?.let { unitSystem.toLbs(it) } ?: 0.0
-                                if (kotlin.math.abs(currentLbs - wSet.weightLbs) > 0.1 || (wSet.weightLbs == 0.0 && weightText.isNotEmpty())) {
-                                    weightText = expectedWeight
+                                val fromUserWeight = lastUserWeightLbs != null &&
+                                    kotlin.math.abs(lastUserWeightLbs!! - wSet.weightLbs) < 0.001
+                                if (!fromUserWeight) {
+                                    val expectedWeight = if (wSet.weightLbs > 0.0) unitSystem.formatWeight(wSet.weightLbs) else ""
+                                    val currentLbs = weightText.toDoubleOrNull()?.let { unitSystem.toLbs(it) } ?: 0.0
+                                    if (kotlin.math.abs(currentLbs - wSet.weightLbs) > 0.1 || (wSet.weightLbs == 0.0 && weightText.isNotEmpty())) {
+                                        weightText = expectedWeight
+                                    }
                                 }
-                                val expectedReps = if (wSet.reps > 0) wSet.reps.toString() else ""
-                                val currentReps = repsText.toIntOrNull() ?: 0
-                                if (currentReps != wSet.reps || (wSet.reps == 0 && repsText.isNotEmpty())) {
-                                    repsText = expectedReps
+                                val fromUserReps = lastUserReps != null && lastUserReps == wSet.reps
+                                if (!fromUserReps) {
+                                    val expectedReps = if (wSet.reps > 0) wSet.reps.toString() else ""
+                                    val currentReps = repsText.toIntOrNull() ?: 0
+                                    if (currentReps != wSet.reps || (wSet.reps == 0 && repsText.isNotEmpty())) {
+                                        repsText = expectedReps
+                                    }
                                 }
                             }
 
@@ -346,12 +360,14 @@ internal fun ExerciseWarmupSection(
                                         value = weightText,
                                         placeholder = weightPlaceholder,
                                         onValueChange = { raw ->
-                                            val clean = raw.filter { it.isDigit() || it == '.' }.take(6)
+                                            val clean = sanitizeDecimalInput(raw, maxLength = 6)
                                             weightText = clean
                                             val v = clean.toDoubleOrNull() ?: 0.0
+                                            val lbs = unitSystem.toLbs(v)
+                                            lastUserWeightLbs = lbs
                                             onUpdateWarmupSet(
                                                 wIdx,
-                                                unitSystem.toLbs(v),
+                                                lbs,
                                                 repsText.toIntOrNull() ?: wSet.reps
                                             )
                                         },
@@ -368,6 +384,7 @@ internal fun ExerciseWarmupSection(
                                             val clean = raw.filter { it.isDigit() }.take(3)
                                             repsText = clean
                                             val r = clean.toIntOrNull() ?: 0
+                                            lastUserReps = r
                                             onUpdateWarmupSet(
                                                 wIdx,
                                                 unitSystem.toLbs(weightText.toDoubleOrNull() ?: 0.0),

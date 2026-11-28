@@ -285,7 +285,35 @@ test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-k
     })
   );
 
-  // Bob can add a comment and increment commentCount
+  // Charlie (not in audienceUids) cannot comment on a FRIENDS post, even with forged metadata
+  await assertFails(
+    charlie.collection("socialPosts").doc("post_1").collection("comments").doc("c_forged").set({
+      authorId: CHARLIE_UID,
+      authorName: "Charlie",
+      postAuthorId: ALICE_UID,
+      visibility: "COMMUNITY",
+      audienceUids: [CHARLIE_UID],
+      text: "Unauthorized comment",
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob cannot create a comment with visibility/audience that mismatches the parent post
+  await assertFails(
+    bob.collection("socialPosts").doc("post_1").collection("comments").doc("c_mismatch").set({
+      authorId: BOB_UID,
+      authorName: "Bob",
+      postAuthorId: ALICE_UID,
+      visibility: "COMMUNITY",
+      audienceUids: [ALICE_UID, BOB_UID],
+      text: "Mismatched visibility",
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob can add a comment matching the parent post and increment commentCount
   await assertSucceeds(
     bob.collection("socialPosts").doc("post_1").collection("comments").doc("c_1").set({
       authorId: BOB_UID,

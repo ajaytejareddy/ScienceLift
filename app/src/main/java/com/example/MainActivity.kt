@@ -10,11 +10,15 @@ import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Group
@@ -33,14 +37,17 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +119,9 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    ScienceLiftAppRoot()
+                    ScienceLiftAppRoot(
+                        onClearViewModels = { viewModelStore.clear() }
+                    )
                 }
             }
         }
@@ -120,37 +129,81 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ScienceLiftAppRoot() {
+private fun ScienceLiftAppRoot(
+    onClearViewModels: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isDemoMode by remember { mutableStateOf(false) }
+    var isSigningOut by remember { mutableStateOf(false) }
+    var justSignedOut by remember { mutableStateOf(false) }
+    var authSessionVersion by rememberSaveable { mutableIntStateOf(0) }
 
     DisposableEffect(Unit) {
+        var lastUid = Firebase.auth.currentUser?.uid
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-            if (auth.currentUser != null) {
+            val nextUser = auth.currentUser
+            val nextUid = nextUser?.uid
+            if (lastUid != null && nextUid != lastUid) {
+                authSessionVersion += 1
+                onClearViewModels()
+            }
+            lastUid = nextUid
+            currentUser = nextUser
+            if (nextUser != null) {
                 isDemoMode = false
+                justSignedOut = false
             }
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    if (currentUser == null && !isDemoMode) {
+    if (isSigningOut) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+    } else if (currentUser == null && !isDemoMode) {
         AuthScreen(
             onAuthSuccess = {
                 isDemoMode = false
+                justSignedOut = false
                 currentUser = Firebase.auth.currentUser
             },
-            onContinueDemo = { isDemoMode = true }
+            onContinueDemo = {
+                justSignedOut = false
+                isDemoMode = true
+            },
+            suppressAutoSignIn = justSignedOut
         )
     } else {
         val uid = currentUser?.uid ?: "demo_local"
         val demoActive = currentUser == null && isDemoMode
-        key("${uid}_${demoActive}") {
+        key("${uid}_${demoActive}_${authSessionVersion}") {
             AuthenticatedScienceLiftApp(
                 currentUid = uid,
                 isDemoMode = demoActive,
-                onExitDemo = { isDemoMode = false }
+                authSessionVersion = authSessionVersion,
+                onExitDemo = { isDemoMode = false },
+                onRequestSignOut = {
+                    if (demoActive) {
+                        isDemoMode = false
+                    } else {
+                        // Unmount authenticated UI and clear ViewModels BEFORE signing out
+                        // so active Firestore listeners detach cleanly without PERMISSION_DENIED.
+                        isSigningOut = true
+                        justSignedOut = true
+                        authSessionVersion += 1
+                        onClearViewModels()
+                        signOutUser(credentialManager, scope) {
+                            currentUser = null
+                            isSigningOut = false
+                        }
+                    }
+                }
             )
         }
     }
@@ -160,19 +213,20 @@ private fun ScienceLiftAppRoot() {
 private fun AuthenticatedScienceLiftApp(
     currentUid: String,
     isDemoMode: Boolean,
-    onExitDemo: () -> Unit
+    authSessionVersion: Int,
+    onExitDemo: () -> Unit,
+    onRequestSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as Application
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val trainingVm: TrainingViewModel = viewModel(
-        key = "training_${currentUid}_${isDemoMode}",
+        key = "training_${currentUid}_${isDemoMode}_${authSessionVersion}",
         factory = TrainingViewModel.factory(application, isDemoMode)
     )
     val socialVm: SocialViewModel = viewModel(
-        key = "social_${currentUid}_${isDemoMode}",
+        key = "social_${currentUid}_${isDemoMode}_${authSessionVersion}",
         factory = SocialViewModel.factory(application, isDemoMode)
     )
 
@@ -428,13 +482,47 @@ private fun AuthenticatedScienceLiftApp(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    if (profileState is UiState.Loading && programsState is UiState.Loading) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    val syncError = !isDemoMode && (
+                        profileState is UiState.Error ||
+                            programsState is UiState.Error ||
+                            workoutsState is UiState.Error
+                        )
+                    if (syncError) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Cloud sync paused. Tap Retry to reconnect.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = trainingVm::retryCloudSync) {
+                                    Text("Retry")
+                                }
+                            }
                         }
-                    } else {
-                        when (selectedTab) {
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        if (profileState is UiState.Loading && programsState is UiState.Loading) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        } else {
+                            when (selectedTab) {
                             MainTab.DASHBOARD -> DashboardScreen(
                                 profile = profile,
                                 activeProgram = activeProgram,
@@ -556,11 +644,10 @@ private fun AuthenticatedScienceLiftApp(
                                 onFeedback = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },
-                                onSignOut = {
-                                    if (isDemoMode) onExitDemo() else signOutUser(credentialManager, scope)
-                                },
+                                onSignOut = onRequestSignOut,
                                 isDemoMode = isDemoMode
                             )
+                        }
                         }
                     }
                 }

@@ -59,7 +59,11 @@ class SocialViewModel(
                 val root = firestoreError ?: error
                 emit(UiState.Error(root.message ?: fallbackError))
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
+                UiState.Loading
+            )
 
     val friendsFeedState: StateFlow<UiState<List<SocialPost>>> =
         if (isDemoMode) MutableStateFlow<UiState<List<SocialPost>>>(UiState.Success(emptyList())).asStateFlow()

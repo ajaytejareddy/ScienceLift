@@ -13,14 +13,32 @@ import java.util.Locale
 
 object ExportService {
 
-    private val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+    private fun newIsoFormat(): SimpleDateFormat =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
 
     private fun csvEscape(value: String): String {
-        val needsQuote = value.contains(',') || value.contains('"') || value.contains('\n')
-        return if (needsQuote) "\"${value.replace("\"", "\"\"")}\"" else value
+        val trimmedLeading = value.trimStart()
+        val isPlainNegativeNumber = trimmedLeading.length > 1 &&
+            trimmedLeading[0] == '-' &&
+            trimmedLeading[1].isDigit()
+        val neutralized = if (
+            trimmedLeading.isNotEmpty() &&
+            !isPlainNegativeNumber &&
+            trimmedLeading[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')
+        ) {
+            "'$value"
+        } else {
+            value
+        }
+        val needsQuote = neutralized.contains(',') ||
+            neutralized.contains('"') ||
+            neutralized.contains('\n') ||
+            neutralized.contains('\r')
+        return if (needsQuote) "\"${neutralized.replace("\"", "\"\"")}\"" else neutralized
     }
 
     fun buildCsv(sessions: List<WorkoutSession>, unitSystem: UnitSystem): String {
+        val isoFormat = newIsoFormat()
         val sb = StringBuilder()
         sb.appendLine("date_iso,week_key,workout_title,focus,activity_type,duration_min,exercise,muscle_group,set_type,set_number,weight_${unitSystem.suffix.lowercase()},reps,effort,est_1rm_${unitSystem.suffix.lowercase()},is_pr,notes")
         sessions.forEach { s ->
@@ -70,6 +88,7 @@ object ExportService {
         sessions: List<WorkoutSession>,
         unitSystem: UnitSystem
     ): String {
+        val isoFormat = newIsoFormat()
         val root = JSONObject().apply {
             put("app", "ScienceLift")
             put("exportedAt", isoFormat.format(Date()))

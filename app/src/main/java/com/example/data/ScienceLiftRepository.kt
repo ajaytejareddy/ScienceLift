@@ -11,6 +11,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -433,12 +436,30 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun deleteWorkoutSession(workoutId: String): Result<Unit> {
+    suspend fun deleteWorkoutSession(
+        workoutId: String,
+        newTotalWorkouts: Int,
+        newTotalVolumeLbs: Double,
+        newStreakDays: Int
+    ): Result<Unit> {
         var path = "users/unknown/workouts/$workoutId"
         return try {
             val uid = requireUserId()
             path = "users/$uid/workouts/$workoutId"
-            db.collection("users").document(uid).collection("workouts").document(workoutId).delete().await()
+            val batch = db.batch()
+            batch.delete(
+                db.collection("users").document(uid).collection("workouts").document(workoutId)
+            )
+            batch.update(
+                db.collection("publicProfiles").document(uid),
+                mapOf(
+                    "totalWorkouts" to newTotalWorkouts.coerceIn(0, 100_000),
+                    "totalVolumeLbs" to newTotalVolumeLbs.coerceIn(0.0, 1_000_000_000.0),
+                    "currentStreakDays" to newStreakDays.coerceIn(0, 10_000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -552,12 +573,14 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
     suspend fun fetchPublicProfiles(uids: List<String>): Result<List<PublicProfile>> {
         return try {
             requireUserId()
-            val profiles = mutableListOf<PublicProfile>()
-            for (targetUid in uids.distinct().take(50)) {
-                val snap = db.collection("publicProfiles").document(targetUid).get().await()
-                snap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.let {
-                    profiles.add(it)
-                }
+            val targetUids = uids.distinct().take(50)
+            val profiles = coroutineScope {
+                targetUids.map { targetUid ->
+                    async {
+                        val snap = db.collection("publicProfiles").document(targetUid).get().await()
+                        snap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                }.awaitAll().filterNotNull()
             }
             Result.success(profiles)
         } catch (e: CancellationException) {
@@ -629,14 +652,17 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         return try {
             val uid = requireUserId()
             val hasKudos = uid in post.kudosUids
-            val nextKudos = if (hasKudos) {
-                post.kudosUids.filterNot { it == uid }
+            if (!hasKudos && post.kudosUids.size >= 200) {
+                return Result.failure(IllegalStateException("This post has reached the maximum kudos count."))
+            }
+            val kudosOp = if (hasKudos) {
+                FieldValue.arrayRemove(uid)
             } else {
-                (post.kudosUids + uid).distinct().take(200)
+                FieldValue.arrayUnion(uid)
             }
             db.collection("socialPosts").document(post.id).update(
                 mapOf(
-                    "kudosUids" to nextKudos,
+                    "kudosUids" to kudosOp,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

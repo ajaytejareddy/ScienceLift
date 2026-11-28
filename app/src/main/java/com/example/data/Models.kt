@@ -322,13 +322,17 @@ fun todayDayKey(): String {
     }
 }
 
-fun currentWeekKey(): String {
-    val cal = Calendar.getInstance()
-    cal.firstDayOfWeek = Calendar.MONDAY
-    val year = cal.get(Calendar.YEAR)
-    val week = cal.get(Calendar.WEEK_OF_YEAR)
+fun weekKeyForCalendar(cal: Calendar): String {
+    val isoCal = (cal.clone() as Calendar).apply {
+        firstDayOfWeek = Calendar.MONDAY
+        minimalDaysInFirstWeek = 4
+    }
+    val year = if (isoCal.isWeekDateSupported) isoCal.weekYear else isoCal.get(Calendar.YEAR)
+    val week = isoCal.get(Calendar.WEEK_OF_YEAR)
     return String.format(Locale.US, "%d-W%02d", year, week)
 }
+
+fun currentWeekKey(): String = weekKeyForCalendar(Calendar.getInstance())
 
 fun generateFriendCode(uid: String): String {
     val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

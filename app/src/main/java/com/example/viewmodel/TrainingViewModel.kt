@@ -32,9 +32,11 @@ import com.example.data.WorkoutProgram
 import com.example.data.WorkoutSession
 import com.example.data.currentWeekKey
 import com.example.data.todayDayKey
+import com.example.data.weekKeyForCalendar
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -52,6 +55,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+@OptIn(ExperimentalCoroutinesApi::class)
 
 class TrainingViewModel(
     application: Application,
@@ -90,42 +95,53 @@ class TrainingViewModel(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    private fun <T> Flow<T>.toUiState(fallbackError: String): StateFlow<UiState<T>> =
-        this.map<T, UiState<T>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val root = firestoreError ?: error
-                emit(UiState.Error(root.message ?: fallbackError))
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    private val refreshTrigger = MutableStateFlow(0)
+
+    private fun <T> observeWithRetry(
+        fallbackError: String,
+        source: () -> Flow<T>
+    ): StateFlow<UiState<T>> =
+        refreshTrigger.flatMapLatest {
+            source()
+                .map<T, UiState<T>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val root = firestoreError ?: error
+                    emit(UiState.Error(root.message ?: fallbackError))
+                }
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L, replayExpirationMillis = 0L),
+            UiState.Loading
+        )
 
     val userProfileState: StateFlow<UiState<UserProfile?>> =
         if (isDemoMode) _demoProfile.map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(_demoProfile.value))
-        else repo!!.observeUserProfile().toUiState("Failed to load user profile")
+        else observeWithRetry("Failed to load user profile") { repo!!.observeUserProfile() }
 
     val programsState: StateFlow<UiState<List<WorkoutProgram>>> =
         if (isDemoMode) _demoPrograms.map<List<WorkoutProgram>, UiState<List<WorkoutProgram>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(_demoPrograms.value))
-        else repo!!.observePrograms().toUiState("Failed to load workout programs")
+        else observeWithRetry("Failed to load workout programs") { repo!!.observePrograms() }
 
     val exercisesState: StateFlow<UiState<List<ExerciseDefinition>>> =
         if (isDemoMode) _demoExercises.map<List<ExerciseDefinition>, UiState<List<ExerciseDefinition>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(_demoExercises.value))
-        else repo!!.observeExercises().toUiState("Failed to load exercise library")
+        else observeWithRetry("Failed to load exercise library") { repo!!.observeExercises() }
 
     val workoutsState: StateFlow<UiState<List<WorkoutSession>>> =
         if (isDemoMode) _demoWorkouts.map<List<WorkoutSession>, UiState<List<WorkoutSession>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(_demoWorkouts.value))
-        else repo!!.observeWorkouts().toUiState("Failed to load workout history")
+        else observeWithRetry("Failed to load workout history") { repo!!.observeWorkouts() }
 
     val aiReviewsState: StateFlow<UiState<List<AiProgressReview>>> =
         if (isDemoMode) _demoAiReviews.map<List<AiProgressReview>, UiState<List<AiProgressReview>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(emptyList()))
-        else repo!!.observeAiReviews().toUiState("Failed to load AI reviews")
+        else observeWithRetry("Failed to load AI reviews") { repo!!.observeAiReviews() }
 
     val themeMode: StateFlow<ThemeMode> = prefs.themeMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ThemeMode.DARK)
@@ -189,6 +205,19 @@ class TrainingViewModel(
             }
         }
         refreshHealthConnect(showFeedback = false)
+    }
+
+    fun retryCloudSync() {
+        if (isDemoMode) return
+        _initError.value = null
+        refreshTrigger.update { it + 1 }
+        viewModelScope.launch {
+            val res = repo!!.ensureUserInitialized()
+            if (res.isFailure) {
+                _initError.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Failed to sync profile."
+            }
+        }
     }
 
     fun clearStatusMessage() {
@@ -311,16 +340,17 @@ class TrainingViewModel(
                     reminderDays = reminderDays ?: current.reminderDays
                 )
             }
-            if (reminderEnabled != null || reminderHour != null || reminderMinute != null) {
+            if (reminderEnabled != null || reminderHour != null || reminderMinute != null || reminderDays != null || activeProgramId != null) {
                 val prof = _demoProfile.value
-                val todayLabel = activeProgram.value?.days?.firstOrNull { it.dayKey == todayDayKey() }?.title
-                    ?: "Training Session"
+                val targetProg = _demoPrograms.value.firstOrNull { it.id == prof.activeProgramId } ?: activeProgram.value
+                val dayTitles = targetProg?.days?.associate { it.dayKey to it.title }.orEmpty()
                 NotificationHelper.scheduleDailyReminder(
-                    getApplication(),
-                    prof.reminderEnabled,
-                    prof.reminderHour,
-                    prof.reminderMinute,
-                    todayLabel
+                    context = getApplication(),
+                    enabled = prof.reminderEnabled,
+                    hour = prof.reminderHour,
+                    minute = prof.reminderMinute,
+                    reminderDays = prof.reminderDays,
+                    dayTitles = dayTitles
                 )
             }
             _statusMessage.value = "Preferences saved (Demo Mode)"
@@ -331,14 +361,24 @@ class TrainingViewModel(
                 goal, activeProgramId, unitSystem, reminderEnabled, reminderHour, reminderMinute, reminderDays
             )
             if (res.isSuccess) {
-                if (reminderEnabled != null || reminderHour != null || reminderMinute != null) {
+                if (reminderEnabled != null || reminderHour != null || reminderMinute != null || reminderDays != null || activeProgramId != null) {
                     val prof = (userProfileState.value as? UiState.Success)?.data
                     val isEnabled = reminderEnabled ?: prof?.reminderEnabled ?: false
                     val h = reminderHour ?: prof?.reminderHour ?: 18
                     val m = reminderMinute ?: prof?.reminderMinute ?: 0
-                    val todayLabel = activeProgram.value?.days?.firstOrNull { it.dayKey == todayDayKey() }?.title
-                        ?: "Training Session"
-                    NotificationHelper.scheduleDailyReminder(getApplication(), isEnabled, h, m, todayLabel)
+                    val days = reminderDays ?: prof?.reminderDays ?: listOf("MON", "TUE", "THU", "FRI", "SAT")
+                    val allPrograms = (programsState.value as? UiState.Success)?.data.orEmpty()
+                    val resolvedProgId = activeProgramId ?: prof?.activeProgramId
+                    val targetProg = allPrograms.firstOrNull { it.id == resolvedProgId } ?: activeProgram.value
+                    val dayTitles = targetProg?.days?.associate { it.dayKey to it.title }.orEmpty()
+                    NotificationHelper.scheduleDailyReminder(
+                        context = getApplication(),
+                        enabled = isEnabled,
+                        hour = h,
+                        minute = m,
+                        reminderDays = days,
+                        dayTitles = dayTitles
+                    )
                 }
                 _statusMessage.value = "Preferences saved"
             } else {
@@ -920,14 +960,18 @@ class TrainingViewModel(
             return
         }
 
-        val currentStats = analyticsState.value
+        val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        val projectedSessions = listOf(session.copy(createdAt = Timestamp.now())) + existingSessions
+        val newTotalWorkouts = projectedSessions.size
+        val newTotalVolumeLbs = projectedSessions.sumOf { it.totalVolumeLbs }
+        val newActiveDays = countDistinctTrainingDays(projectedSessions)
         val startedAtMillis = draft.startedAtMillis
         viewModelScope.launch {
             val res = repo!!.logWorkoutSession(
                 session = session,
-                newTotalWorkouts = currentStats.totalWorkoutsAllTime + 1,
-                newTotalVolumeLbs = currentStats.totalVolumeLbsAllTime + totalVol,
-                newStreakDays = (currentStats.streakDays + 1).coerceAtLeast(1)
+                newTotalWorkouts = newTotalWorkouts,
+                newTotalVolumeLbs = newTotalVolumeLbs,
+                newStreakDays = newActiveDays.coerceAtLeast(1)
             )
             if (res.isSuccess) {
                 val saved = session.copy(id = res.getOrThrow())
@@ -958,7 +1002,6 @@ class TrainingViewModel(
     }
 
     fun logRestDayActivity(dayKey: String, title: String, activityType: ActivityType, durationMinutes: Int, notes: String) {
-        val currentStats = analyticsState.value
         val session = WorkoutSession(
             programId = activeProgram.value?.id.orEmpty(),
             dayKey = dayKey,
@@ -986,12 +1029,14 @@ class TrainingViewModel(
             }
             return
         }
+        val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        val projectedSessions = listOf(session.copy(createdAt = Timestamp.now())) + existingSessions
         viewModelScope.launch {
             val res = repo!!.logWorkoutSession(
                 session = session,
-                newTotalWorkouts = currentStats.totalWorkoutsAllTime + 1,
-                newTotalVolumeLbs = currentStats.totalVolumeLbsAllTime,
-                newStreakDays = (currentStats.streakDays + 1).coerceAtLeast(1)
+                newTotalWorkouts = projectedSessions.size,
+                newTotalVolumeLbs = projectedSessions.sumOf { it.totalVolumeLbs },
+                newStreakDays = countDistinctTrainingDays(projectedSessions).coerceAtLeast(1)
             )
             if (res.isSuccess) {
                 val synced = tryWriteWorkoutToHealthConnect(session.copy(id = res.getOrThrow()))
@@ -1008,8 +1053,15 @@ class TrainingViewModel(
             _statusMessage.value = "Session deleted"
             return
         }
+        val remainingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+            .filterNot { it.id == workoutId }
         viewModelScope.launch {
-            val res = repo!!.deleteWorkoutSession(workoutId)
+            val res = repo!!.deleteWorkoutSession(
+                workoutId = workoutId,
+                newTotalWorkouts = remainingSessions.size,
+                newTotalVolumeLbs = remainingSessions.sumOf { it.totalVolumeLbs },
+                newStreakDays = countDistinctTrainingDays(remainingSessions)
+            )
             _statusMessage.value = if (res.isSuccess) "Session deleted" else "Could not delete session"
         }
     }
@@ -1134,8 +1186,8 @@ class TrainingViewModel(
         val muscleSets = mutableMapOf<String, Int>()
         referenceSessions.forEach { s ->
             s.exercises.forEach { ex ->
-                val doneSets = ex.completedSetsCount().coerceAtLeast(ex.sets.size)
-                if (ex.primaryMuscle.isNotBlank()) {
+                val doneSets = ex.completedSetsCount()
+                if (ex.primaryMuscle.isNotBlank() && doneSets > 0) {
                     muscleSets[ex.primaryMuscle] = (muscleSets[ex.primaryMuscle] ?: 0) + doneSets
                 }
             }
@@ -1166,9 +1218,7 @@ class TrainingViewModel(
             .take(6)
             .map { Triple(it.key, it.value.first, it.value.second) }
 
-        val distinctDays = sessions.mapNotNull { s ->
-            s.createdAt?.toDate()?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(it) }
-        }.distinct().size
+        val distinctDays = countDistinctTrainingDays(sessions)
 
         return WeeklyAnalyticsSnapshot(
             workoutsThisWeek = thisWeekSessions.count { it.activityType == ActivityType.STRENGTH.name },
@@ -1182,6 +1232,13 @@ class TrainingViewModel(
             exerciseOneRmHistory = oneRmMap,
             exerciseBestPrs = bestPrList
         )
+    }
+
+    private fun countDistinctTrainingDays(sessions: List<WorkoutSession>): Int {
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        return sessions.mapNotNull { s ->
+            s.createdAt?.toDate()?.let { dayFmt.format(it) }
+        }.distinct().size
     }
 
     private fun recalculateMuscles(day: DayTemplate): DayTemplate {
@@ -1205,10 +1262,9 @@ class TrainingViewModel(
         val oneDayMs = 24L * 60L * 60L * 1000L
         val thisWeek = currentWeekKey()
         val prevCal = Calendar.getInstance().apply {
-            firstDayOfWeek = Calendar.MONDAY
             add(Calendar.WEEK_OF_YEAR, -1)
         }
-        val prevWeek = String.format(Locale.US, "%d-W%02d", prevCal.get(Calendar.YEAR), prevCal.get(Calendar.WEEK_OF_YEAR))
+        val prevWeek = weekKeyForCalendar(prevCal)
 
         val lowerSets = listOf(
             LoggedExercise(

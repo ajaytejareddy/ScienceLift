@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.HealthConnectAvailability
+import com.example.data.HealthConnectManager
 import com.example.data.HealthConnectUiState
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricMedium
@@ -67,7 +69,8 @@ fun DashboardHealthConnectCard(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScienceLiftColors.current
-    val numberFmt = NumberFormat.getIntegerInstance(Locale.getDefault())
+    val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -349,18 +352,21 @@ fun DashboardHealthConnectCard(
                                 tint = ext.prGold,
                                 modifier = Modifier.size(16.dp)
                             )
+                            val hasActiveCalPerm = HealthConnectManager.READ_ACTIVE_CALORIES_PERMISSION in state.grantedPermissions
                             Text(
                                 text = m.activeCaloriesTodayKcal?.let { "${numberFmt.format(it)} active kcal today" }
-                                    ?: if (!m.hasAnyMetric) "Waiting for wearable data in Health Connect"
-                                    else "Active kcal unavailable",
+                                    ?: when {
+                                        !m.hasAnyMetric -> "Waiting for wearable data in Health Connect"
+                                        hasActiveCalPerm -> "0 active kcal today"
+                                        else -> "Active kcal permission off"
+                                    },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         state.lastSyncedAtMillis?.let { ts ->
-                            val fmt = SimpleDateFormat("h:mm a", Locale.getDefault())
                             Text(
-                                text = fmt.format(Date(ts)),
+                                text = timeFmt.format(Date(ts)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

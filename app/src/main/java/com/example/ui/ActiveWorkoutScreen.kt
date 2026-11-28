@@ -258,8 +258,12 @@ fun ActiveWorkoutScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            itemsIndexed(draft.exercises) { exIndex, ex ->
+            itemsIndexed(
+                items = draft.exercises,
+                key = { exIndex, ex -> "${ex.exerciseId}_$exIndex" }
+            ) { exIndex, ex ->
                 ActiveExerciseAccordionCard(
+                    exerciseIndex = exIndex,
                     exercise = ex,
                     unitSystem = unitSystem,
                     onToggleExpand = { onToggleExpand(exIndex) },
@@ -376,6 +380,7 @@ fun ActiveWorkoutScreen(
 
 @Composable
 private fun ActiveExerciseAccordionCard(
+    exerciseIndex: Int,
     exercise: LoggedExerciseDraft,
     unitSystem: UnitSystem,
     onToggleExpand: () -> Unit,
@@ -590,10 +595,10 @@ private fun ActiveExerciseAccordionCard(
                                 prev.reps.toString()
                             } else exercise.targetMinReps.toString()
 
-                            var weightText by remember(exercise.exerciseId, set.setNumber, unitSystem) {
+                            var weightText by remember(exerciseIndex, exercise.exerciseId, set.setNumber, unitSystem) {
                                 mutableStateOf(if (set.weightLbs > 0.0) unitSystem.formatWeight(set.weightLbs) else "")
                             }
-                            var repsText by remember(exercise.exerciseId, set.setNumber) {
+                            var repsText by remember(exerciseIndex, exercise.exerciseId, set.setNumber) {
                                 mutableStateOf(if (set.reps > 0) set.reps.toString() else "")
                             }
 
@@ -680,7 +685,7 @@ private fun ActiveExerciseAccordionCard(
                                         value = weightText,
                                         placeholder = weightPlaceholder,
                                         onValueChange = { raw ->
-                                            val clean = raw.filter { it.isDigit() || it == '.' }.take(6)
+                                            val clean = sanitizeDecimalInput(raw, maxLength = 6)
                                             weightText = clean
                                             val v = clean.toDoubleOrNull() ?: 0.0
                                             onUpdateSet(setIdx, unitSystem.toLbs(v), repsText.toIntOrNull() ?: set.reps)
@@ -798,6 +803,21 @@ private fun ActiveExerciseAccordionCard(
             }
         }
     }
+}
+
+internal fun sanitizeDecimalInput(raw: String, maxLength: Int = 6): String {
+    var seenDot = false
+    val sb = StringBuilder(raw.length)
+    for (ch in raw) {
+        if (ch.isDigit()) {
+            sb.append(ch)
+        } else if (ch == '.' && !seenDot) {
+            seenDot = true
+            sb.append(ch)
+        }
+        if (sb.length >= maxLength) break
+    }
+    return sb.toString()
 }
 
 @Composable
