@@ -83,7 +83,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
 
                             RationaleItemCard(
                                 icon = Icons.Default.NightsStay,
-                                title = "Sleep, HRV & Resting Heart Rate (Read)",
+                                title = "Sleep, HRV, Resting HR, SpO2 & Respiratory Rate (Read)",
                                 description = "Displayed on your Dashboard and shared with ScienceLift's AI Training Coach so progressive overload and deload recommendations account for your actual recovery."
                             )
                             RationaleItemCard(

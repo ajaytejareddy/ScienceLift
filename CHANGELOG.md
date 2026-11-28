@@ -8,8 +8,8 @@ All notable changes to **ScienceLift** are documented in this file.
 
 ### Added
 - **Android Health Connect Integration:** Two-way sync with **WHOOP**, **Pixel Watch (Fitbit)**, **Samsung Galaxy Watch (Samsung Health)**, and any wearable connected to Android Health Connect.
-- **Dashboard Recovery & Wearables Card:** View last night's sleep (including Deep & REM breakdown), daily steps, HRV (RMSSD), resting heart rate, active calories, detected wearable sources, and a recovery score estimate right on your Dashboard.
-- **Smarter AI Training Coach:** Gemini Progress Reviews and AI Coach chat now factor in your synced sleep, HRV, resting heart rate, and daily activity when generating readiness scores and progressive overload or deload recommendations.
+- **Dashboard Recovery & Wearables Card:** View last night's sleep (including Deep & REM breakdown), daily steps, HRV (RMSSD), resting heart rate, blood oxygen (SpO2), respiratory rate, active calories, detected wearable sources, and a recovery score estimate right on your Dashboard.
+- **Smarter AI Training Coach:** Gemini Progress Reviews and AI Coach chat now factor in your synced sleep, HRV, resting heart rate, SpO2, respiratory rate, and daily activity when generating readiness scores and progressive overload or deload recommendations.
 - **Automatic Two-Way Workout Sync:** Completed strength and active recovery sessions can automatically write back to Health Connect (toggleable in **Profile & Settings → Health Connect & Wearables**).
 - **Health Connect Privacy Rationale:** Added the standard Android Health Connect permissions rationale screen explaining how health metrics are read and stored.
 

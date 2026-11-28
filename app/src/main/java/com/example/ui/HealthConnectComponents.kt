@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -267,13 +269,31 @@ fun DashboardHealthConnectCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        HealthMetricTile(
-                            label = "HRV (RMSSD)",
-                            value = m.hrvRmssdMs?.let { "${it.roundToInt()} ms" } ?: "--",
-                            icon = Icons.Default.MonitorHeart,
-                            accent = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (m.hrvRmssdMs != null || (m.bloodOxygenPercent == null && m.respiratoryRateRpm == null)) {
+                            HealthMetricTile(
+                                label = "HRV (RMSSD)",
+                                value = m.hrvRmssdMs?.let { "${it.roundToInt()} ms" } ?: "--",
+                                icon = Icons.Default.MonitorHeart,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else if (m.bloodOxygenPercent != null) {
+                            HealthMetricTile(
+                                label = "Blood Oxygen",
+                                value = "${String.format(Locale.US, "%.1f", m.bloodOxygenPercent)}%",
+                                icon = Icons.Default.WaterDrop,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            HealthMetricTile(
+                                label = "Resp. Rate",
+                                value = "${String.format(Locale.US, "%.1f", m.respiratoryRateRpm)} /m",
+                                icon = Icons.Default.Air,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         HealthMetricTile(
                             label = "Resting HR",
                             value = m.restingHeartRateBpm?.let { "$it bpm" } ?: "--",
@@ -281,6 +301,36 @@ fun DashboardHealthConnectCard(
                             accent = MaterialTheme.colorScheme.error,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    // Show SpO2 & Respiratory Rate strip whenever available (e.g. WHOOP / Pixel / Galaxy Watch)
+                    val extraVitals = buildList {
+                        if (m.hrvRmssdMs != null && m.bloodOxygenPercent != null) {
+                            add("SpO2 ${String.format(Locale.US, "%.1f", m.bloodOxygenPercent)}%")
+                        }
+                        if (m.respiratoryRateRpm != null && (m.hrvRmssdMs != null || m.bloodOxygenPercent != null)) {
+                            add("Resp ${String.format(Locale.US, "%.1f", m.respiratoryRateRpm)} br/min")
+                        }
+                    }
+                    if (extraVitals.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            extraVitals.forEach { vital ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = vital,
+                                        style = MonoMetricSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Compact footer with active calories + sync status

@@ -11,6 +11,8 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.OxygenSaturationRecord
+import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
@@ -42,6 +44,8 @@ data class HealthMetricsSnapshot(
     val sleepRemMinutes: Int? = null,
     val hrvRmssdMs: Double? = null,
     val restingHeartRateBpm: Long? = null,
+    val bloodOxygenPercent: Double? = null,
+    val respiratoryRateRpm: Double? = null,
     val externalWorkoutsLast7Days: Int? = null,
     val sourceApps: List<String> = emptyList()
 ) {
@@ -51,6 +55,8 @@ data class HealthMetricsSnapshot(
             sleepDurationMinutes != null ||
             hrvRmssdMs != null ||
             restingHeartRateBpm != null ||
+            bloodOxygenPercent != null ||
+            respiratoryRateRpm != null ||
             (externalWorkoutsLast7Days != null && externalWorkoutsLast7Days > 0)
 
     /**
@@ -124,6 +130,8 @@ data class HealthMetricsSnapshot(
         }
         hrvRmssdMs?.let { parts.add("HRV (RMSSD): ${it.roundToInt()} ms") }
         restingHeartRateBpm?.let { parts.add("Resting HR: $it bpm") }
+        bloodOxygenPercent?.let { parts.add("Blood Oxygen (SpO2): ${String.format(java.util.Locale.US, "%.1f", it)}%") }
+        respiratoryRateRpm?.let { parts.add("Respiratory Rate: ${String.format(java.util.Locale.US, "%.1f", it)} br/min") }
         stepsToday?.let { parts.add("Steps today: $it") }
         activeCaloriesTodayKcal?.let { parts.add("Active burn today: $it kcal") }
         externalWorkoutsLast7Days?.let { if (it > 0) parts.add("Health Connect workouts (7d): $it") }
@@ -163,6 +171,10 @@ class HealthConnectManager(private val context: Context) {
             HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class)
         val READ_RHR_PERMISSION: String =
             HealthPermission.getReadPermission(RestingHeartRateRecord::class)
+        val READ_SPO2_PERMISSION: String =
+            HealthPermission.getReadPermission(OxygenSaturationRecord::class)
+        val READ_RESPIRATORY_RATE_PERMISSION: String =
+            HealthPermission.getReadPermission(RespiratoryRateRecord::class)
         val READ_ACTIVE_CALORIES_PERMISSION: String =
             HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
         val READ_EXERCISE_PERMISSION: String =
@@ -175,29 +187,64 @@ class HealthConnectManager(private val context: Context) {
             READ_SLEEP_PERMISSION,
             READ_HRV_PERMISSION,
             READ_RHR_PERMISSION,
+            READ_SPO2_PERMISSION,
+            READ_RESPIRATORY_RATE_PERMISSION,
             READ_ACTIVE_CALORIES_PERMISSION,
             READ_EXERCISE_PERMISSION
         )
 
         val ALL_PERMISSIONS: Set<String> = READ_PERMISSIONS + WRITE_EXERCISE_PERMISSION
 
-        fun friendlySourceName(packageName: String): String {
-            val lower = packageName.lowercase()
-            return when {
-                "whoop" in lower -> "WHOOP"
-                "fitbit" in lower -> "Fitbit / Pixel Watch"
-                "shealth" in lower || "samsung" in lower -> "Samsung Health"
-                "garmin" in lower -> "Garmin"
-                "oura" in lower -> "Oura"
-                "fitness" in lower && "google" in lower -> "Google Fit"
-                "strava" in lower -> "Strava"
-                "withings" in lower -> "Withings"
-                "polar" in lower -> "Polar"
-                "suunto" in lower -> "Suunto"
-                "amazfit" in lower || "zepp" in lower -> "Zepp / Amazfit"
-                "sciencelift" in lower -> "ScienceLift"
-                else -> packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        private val OPAQUE_HASH_REGEX = Regex("^[A-Za-z0-9]{16,}$")
+
+        fun friendlySourceName(context: Context, packageName: String): String? {
+            val trimmed = packageName.trim()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase()
+
+            // Skip internal, system, or own packages
+            if ("sciencelift" in lower || lower == "android" || lower == "com.android.systemui" ||
+                lower == HC_PROVIDER_PACKAGE || lower == "com.google.android.gms"
+            ) {
+                return null
             }
+
+            // Well-known wearable & fitness apps
+            when {
+                "whoop" in lower -> return "WHOOP"
+                "fitbit" in lower -> return "Fitbit / Pixel Watch"
+                "shealth" in lower || "samsung" in lower -> return "Samsung Health"
+                "garmin" in lower -> return "Garmin"
+                "oura" in lower -> return "Oura"
+                "fitness" in lower && "google" in lower -> return "Google Fit"
+                "strava" in lower -> return "Strava"
+                "withings" in lower -> return "Withings"
+                "polar" in lower -> return "Polar"
+                "suunto" in lower -> return "Suunto"
+                "amazfit" in lower || "zepp" in lower -> return "Zepp / Amazfit"
+                "peloton" in lower -> return "Peloton"
+                "myfitnesspal" in lower -> return "MyFitnessPal"
+            }
+
+            // Try resolving installed Android app label cleanly
+            val resolvedLabel = runCatching {
+                val appInfo = context.packageManager.getApplicationInfo(trimmed, 0)
+                context.packageManager.getApplicationLabel(appInfo).toString().trim()
+            }.getOrNull()
+            if (!resolvedLabel.isNullOrBlank() &&
+                resolvedLabel != trimmed &&
+                !OPAQUE_HASH_REGEX.matches(resolvedLabel)
+            ) {
+                return resolvedLabel
+            }
+
+            // Filter out obfuscated / hashed Health Connect origin IDs (e.g. J4d84e462d428369...)
+            if (!trimmed.contains('.')) return null
+            val tail = trimmed.substringAfterLast('.')
+            if (tail.isBlank() || OPAQUE_HASH_REGEX.matches(tail) || tail.count { it.isDigit() } >= 6) {
+                return null
+            }
+            return tail.replaceFirstChar { it.uppercase() }
         }
 
         fun openHealthConnectSettings(context: Context): Boolean {
@@ -291,6 +338,9 @@ class HealthConnectManager(private val context: Context) {
             val last7Days = now.minus(Duration.ofDays(7))
 
             val sources = linkedSetOf<String>()
+            fun recordSource(pkg: String) {
+                friendlySourceName(context, pkg)?.let { sources.add(it) }
+            }
 
             // 1. Steps today (aggregated to avoid double-counting across phone & watch)
             var stepsToday: Long? = null
@@ -303,9 +353,7 @@ class HealthConnectManager(private val context: Context) {
                         )
                     )
                     stepsToday = agg[StepsRecord.COUNT_TOTAL] ?: 0L
-                    agg.dataOrigins.forEach { origin ->
-                        sources.add(friendlySourceName(origin.packageName))
-                    }
+                    agg.dataOrigins.forEach { origin -> recordSource(origin.packageName) }
                 }.onFailure { Log.w(HC_TAG, "Steps read failed", it) }
             }
 
@@ -322,9 +370,7 @@ class HealthConnectManager(private val context: Context) {
                     activeCaloriesKcal = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]
                         ?.inKilocalories
                         ?.roundToInt()
-                    agg.dataOrigins.forEach { origin ->
-                        sources.add(friendlySourceName(origin.packageName))
-                    }
+                    agg.dataOrigins.forEach { origin -> recordSource(origin.packageName) }
                 }.onFailure { Log.w(HC_TAG, "Active calories read failed", it) }
             }
 
@@ -342,7 +388,7 @@ class HealthConnectManager(private val context: Context) {
                     )
                     val latestSleep = response.records.maxByOrNull { it.endTime }
                     if (latestSleep != null) {
-                        sources.add(friendlySourceName(latestSleep.metadata.dataOrigin.packageName))
+                        recordSource(latestSleep.metadata.dataOrigin.packageName)
                         val stages = latestSleep.stages
                         if (stages.isNotEmpty()) {
                             var awakeSec = 0L
@@ -390,7 +436,7 @@ class HealthConnectManager(private val context: Context) {
                     val latestHrv = response.records.maxByOrNull { it.time }
                     if (latestHrv != null) {
                         hrvMs = latestHrv.heartRateVariabilityMillis
-                        sources.add(friendlySourceName(latestHrv.metadata.dataOrigin.packageName))
+                        recordSource(latestHrv.metadata.dataOrigin.packageName)
                     }
                 }.onFailure { Log.w(HC_TAG, "HRV read failed", it) }
             }
@@ -408,12 +454,48 @@ class HealthConnectManager(private val context: Context) {
                     val latestRhr = response.records.maxByOrNull { it.time }
                     if (latestRhr != null) {
                         restingHrBpm = latestRhr.beatsPerMinute
-                        sources.add(friendlySourceName(latestRhr.metadata.dataOrigin.packageName))
+                        recordSource(latestRhr.metadata.dataOrigin.packageName)
                     }
                 }.onFailure { Log.w(HC_TAG, "Resting HR read failed", it) }
             }
 
-            // 6. Workouts synced from Health Connect in last 7 days
+            // 6. Most recent Blood Oxygen (SpO2 %) in last 48 hours (exported by WHOOP & watches)
+            var bloodOxygenPercent: Double? = null
+            if (READ_SPO2_PERMISSION in granted) {
+                runCatching {
+                    val response = client.readRecords(
+                        ReadRecordsRequest(
+                            recordType = OxygenSaturationRecord::class,
+                            timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                        )
+                    )
+                    val latestSpo2 = response.records.maxByOrNull { it.time }
+                    if (latestSpo2 != null) {
+                        bloodOxygenPercent = latestSpo2.percentage.value
+                        recordSource(latestSpo2.metadata.dataOrigin.packageName)
+                    }
+                }.onFailure { Log.w(HC_TAG, "SpO2 read failed", it) }
+            }
+
+            // 7. Most recent Respiratory Rate (breaths/min) in last 48 hours (exported by WHOOP & watches)
+            var respiratoryRateRpm: Double? = null
+            if (READ_RESPIRATORY_RATE_PERMISSION in granted) {
+                runCatching {
+                    val response = client.readRecords(
+                        ReadRecordsRequest(
+                            recordType = RespiratoryRateRecord::class,
+                            timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                        )
+                    )
+                    val latestResp = response.records.maxByOrNull { it.time }
+                    if (latestResp != null) {
+                        respiratoryRateRpm = latestResp.rate
+                        recordSource(latestResp.metadata.dataOrigin.packageName)
+                    }
+                }.onFailure { Log.w(HC_TAG, "Respiratory rate read failed", it) }
+            }
+
+            // 8. Workouts synced from Health Connect in last 7 days
             var externalWorkoutsCount: Int? = null
             if (READ_EXERCISE_PERMISSION in granted) {
                 runCatching {
@@ -424,9 +506,7 @@ class HealthConnectManager(private val context: Context) {
                         )
                     )
                     externalWorkoutsCount = response.records.size
-                    response.records.forEach { rec ->
-                        sources.add(friendlySourceName(rec.metadata.dataOrigin.packageName))
-                    }
+                    response.records.forEach { rec -> recordSource(rec.metadata.dataOrigin.packageName) }
                 }.onFailure { Log.w(HC_TAG, "Exercise sessions read failed", it) }
             }
 
@@ -439,8 +519,10 @@ class HealthConnectManager(private val context: Context) {
                     sleepRemMinutes = sleepRemMinutes,
                     hrvRmssdMs = hrvMs,
                     restingHeartRateBpm = restingHrBpm,
+                    bloodOxygenPercent = bloodOxygenPercent,
+                    respiratoryRateRpm = respiratoryRateRpm,
                     externalWorkoutsLast7Days = externalWorkoutsCount,
-                    sourceApps = sources.filter { it.isNotBlank() && it != "ScienceLift" }
+                    sourceApps = sources.toList()
                 )
             )
         } catch (e: Exception) {
