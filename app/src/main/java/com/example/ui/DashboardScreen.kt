@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -48,13 +49,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ActivityType
 import com.example.data.AiProgressReview
 import com.example.data.DayTemplate
 import com.example.data.FitnessGoal
 import com.example.data.HealthConnectUiState
+import com.example.data.ORDERED_DAYS
 import com.example.data.UnitSystem
 import com.example.data.UserProfile
 import com.example.data.WorkoutProgram
+import com.example.data.WorkoutSession
+import com.example.data.currentWeekKey
 import com.example.data.todayDayKey
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricLarge
@@ -66,10 +71,14 @@ import com.example.viewmodel.WeeklyAnalyticsSnapshot
 fun DashboardScreen(
     profile: UserProfile?,
     activeProgram: WorkoutProgram?,
+    workouts: List<WorkoutSession>,
     analytics: WeeklyAnalyticsSnapshot,
     latestReview: AiProgressReview?,
     unitSystem: UnitSystem,
     healthConnectState: HealthConnectUiState,
+    hasActiveDraft: Boolean = false,
+    activeDraftTitle: String? = null,
+    onResumeActiveWorkout: () -> Unit = {},
     onConnectHealthConnect: () -> Unit,
     onSyncHealthConnect: () -> Unit,
     onInstallHealthConnect: () -> Unit,
@@ -80,12 +89,32 @@ fun DashboardScreen(
     onOpenAiCoach: () -> Unit
 ) {
     val ext = LocalScienceLiftColors.current
-    val todayKey = remember { todayDayKey() }
-    val nextTrainingDay = remember(activeProgram, todayKey) {
-        val days = activeProgram?.days.orEmpty()
-        val todayDay = days.firstOrNull { it.dayKey == todayKey }
-        if (todayDay != null && !todayDay.restDay) todayDay
-        else days.firstOrNull { !it.restDay }
+    val todayKey = todayDayKey()
+    val thisWeekKey = currentWeekKey()
+    val completedDayKeysThisWeek = remember(workouts, thisWeekKey) {
+        workouts
+            .filter { it.weekKey == thisWeekKey && it.activityType == ActivityType.STRENGTH.name }
+            .map { it.dayKey }
+            .toSet()
+    }
+    val trainingDays = remember(activeProgram) {
+        activeProgram?.days.orEmpty().filter { !it.restDay }
+    }
+    val allWeeklyWorkoutsDone = remember(trainingDays, completedDayKeysThisWeek) {
+        trainingDays.isNotEmpty() && trainingDays.all { it.dayKey in completedDayKeysThisWeek }
+    }
+    val nextTrainingDay = remember(activeProgram, todayKey, completedDayKeysThisWeek) {
+        val daysByKey = activeProgram?.days.orEmpty().associateBy { it.dayKey }
+        val startIdx = ORDERED_DAYS.indexOf(todayKey).coerceAtLeast(0)
+        // Scan forward cyclically from today for the next uncompleted strength day
+        val nextUncompleted = (0 until ORDERED_DAYS.size)
+            .map { offset -> ORDERED_DAYS[(startIdx + offset) % ORDERED_DAYS.size] }
+            .mapNotNull { key -> daysByKey[key] }
+            .firstOrNull { !it.restDay && it.dayKey !in completedDayKeysThisWeek }
+        nextUncompleted ?: (0 until ORDERED_DAYS.size)
+            .map { offset -> ORDERED_DAYS[(startIdx + offset) % ORDERED_DAYS.size] }
+            .mapNotNull { key -> daysByKey[key] }
+            .firstOrNull { !it.restDay }
     }
     val goal = FitnessGoal.safeValueOf(profile?.goal)
 
@@ -162,6 +191,50 @@ fun DashboardScreen(
                 }
             }
 
+            // Active Workout Resume Banner (always visible on Dashboard if a session is paused)
+            if (hasActiveDraft) {
+                item {
+                    Surface(
+                        color = ext.emeraldSurface,
+                        border = BorderStroke(1.5.dp, ext.emerald),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onResumeActiveWorkout() }
+                            .testTag("dashboard_resume_active_workout_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null, tint = ext.emerald)
+                                Column {
+                                    Text(
+                                        text = "Workout In Progress${activeDraftTitle?.let { " • $it" }.orEmpty()}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ext.emerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Tap to resume your live set logger",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = ext.emerald)
+                        }
+                    }
+                }
+            }
+
             // Key Performance Metric Tiles
             item {
                 Row(
@@ -204,8 +277,51 @@ fun DashboardScreen(
             }
 
             // Next Scheduled Workout CTA Card
-            if (nextTrainingDay != null) {
+            if (allWeeklyWorkoutsDone) {
                 item {
+                    Surface(
+                        color = ext.emeraldSurface,
+                        border = BorderStroke(1.2.dp, ext.emeraldBorder),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.CheckCircle, null, tint = ext.emerald, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "WEEKLY SPLIT COMPLETE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.emerald
+                                    )
+                                }
+                                TextButton(onClick = onOpenScheduleTab) {
+                                    Text("Full Schedule")
+                                }
+                            }
+                            Text(
+                                text = "All ${trainingDays.size} sessions finished this week!",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Great consistency — focus on recovery, or open your schedule to log an extra session.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else if (nextTrainingDay != null) {
+                item {
+                    val isTodayCard = nextTrainingDay.dayKey == todayKey
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
@@ -219,7 +335,7 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "UP NEXT • ${nextTrainingDay.dayKey}",
+                                    text = if (isTodayCard) "TODAY'S WORKOUT • ${nextTrainingDay.dayKey}" else "UP NEXT • ${nextTrainingDay.dayKey}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )

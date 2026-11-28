@@ -106,7 +106,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Restore or generate debug signing keystore
+      - name: Restore debug signing keystore (required for Google Sign-In SHA-1)
         if: steps.version.outputs.should_release == 'true'
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -118,16 +118,8 @@ jobs:
             tr -d '\n\r ' < debug.keystore.base64 | base64 --decode > debug.keystore
             echo "Restored debug.keystore from repository debug.keystore.base64."
           elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "::warning::Generated a temporary debug.keystore because DEBUG_KEYSTORE_BASE64 secret was not set. Add DEBUG_KEYSTORE_BASE64 to match your Firebase SHA-1 fingerprint for Google Sign-In."
+            echo "::error::Missing debug.keystore. Set the DEBUG_KEYSTORE_BASE64 GitHub Actions secret so the released APK matches your Firebase SHA-1 fingerprint for Google Sign-In." >&2
+            exit 1
           fi
 
       - name: Accept Android SDK licenses
@@ -143,6 +135,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+
+      - name: Run unit tests (pre-release quality gate)
+        if: steps.version.outputs.should_release == 'true'
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon --no-build-cache
 
       - name: Build installable APK
         if: steps.version.outputs.should_release == 'true'

@@ -25,6 +25,7 @@ data class ActiveWorkoutDraft(
     val restTimerRemainingSec: Int = 0,
     val restTimerTotalSec: Int = 0,
     val restTimerExerciseName: String = "",
+    val restTimerEndWallClockMs: Long = 0L,
     val sessionNotes: String = ""
 )
 

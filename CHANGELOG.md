@@ -4,6 +4,18 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.3.2] - Workout Reliability, Timers & Split Polish
+
+### Fixed & Improved
+- **Active Workout Crash & Background Recovery:** In-progress workouts now auto-checkpoint locally per account after every set, warm-up, or note change—so switching apps or Android reclaiming memory in the background no longer wipes your active session.
+- **Screen-Lock Accurate Rest Timer:** Rest timers now track wall-clock elapsed time and schedule a Doze-resilient completion alert, ensuring your countdown stays accurate and buzzes on time even with the screen locked.
+- **Duplicate Save Protection & Empty Workout Guard:** Prevented accidental double-saves on Finish Workout and Recovery Activity logging, blocked saving empty 0-set sessions to Firestore and Health Connect, and added a quick confirmation when finishing with unchecked sets.
+- **Protected Paused Workouts & Dashboard Banner:** Added the **"Workout In Progress"** resume banner to the Dashboard and a confirmation dialog before starting a different workout so a paused session is never silently overwritten.
+- **Smarter Dashboard "Up Next":** Advances forward to the next uncompleted training day (instead of looping back to Monday on Rest Days) and displays a celebratory completion card once all weekly sessions are finished.
+- **Reboot-Safe Workout Reminders:** Workout reminders now automatically re-register after a phone reboot or app update, and keep day titles in sync when you rename days or switch custom splits.
+- **Custom Splits & Friends Management:** Custom splits now generate muscle-matched Push, Pull, and Lower exercises, support deleting custom splits from a scrollable Program Switcher, and Friends cards now let you remove a training partner with confirmation.
+- **AI Coach & CI/CD Hardening:** Disabled suggested AI prompt chips while a response is streaming to prevent overlapping responses, and updated the GitHub release workflow to run unit tests first and fail fast if the signing keystore secret is missing.
+
 ## [1.3.1] - Stability, Reminders & Sync Fixes
 
 ### Fixed

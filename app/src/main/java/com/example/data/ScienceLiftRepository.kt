@@ -320,6 +320,21 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun deleteProgram(programId: String): Result<Unit> {
+        var path = "users/unknown/programs/$programId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/programs/$programId"
+            db.collection("users").document(uid).collection("programs").document(programId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveExercise(exercise: ExerciseDefinition, isNew: Boolean): Result<String> {
         var path = "users/unknown/exercises"
         return try {

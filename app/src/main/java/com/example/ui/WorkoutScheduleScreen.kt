@@ -12,14 +12,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.MoreVert
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -83,18 +88,20 @@ fun WorkoutScheduleScreen(
     workouts: List<WorkoutSession>,
     aiReviews: List<AiProgressReview>,
     hasActiveDraft: Boolean,
+    isSavingWorkout: Boolean = false,
     onResumeActiveWorkout: () -> Unit,
     onSelectDay: (DayTemplate) -> Unit,
     onStartDayWorkout: (DayTemplate) -> Unit,
     onSwitchProgram: (String) -> Unit,
     onCreateCustomProgram: (String, FitnessGoal, List<DayTemplate>) -> Unit,
+    onDeleteCustomProgram: (String) -> Unit = {},
     onLogRestActivity: (String, String, ActivityType, Int, String) -> Unit,
     onOpenAiCoach: () -> Unit
 ) {
     val ext = LocalScienceLiftColors.current
-    val today = remember { todayDayKey() }
-    val weekKey = remember { currentWeekKey() }
-    val todayFormatted = remember {
+    val today = todayDayKey()
+    val weekKey = currentWeekKey()
+    val todayFormatted = remember(today) {
         SimpleDateFormat("MMM d", Locale.US).format(Date()).uppercase(Locale.US)
     }
 
@@ -376,6 +383,9 @@ fun WorkoutScheduleScreen(
                 onSwitchProgram(id)
                 showProgramSwitcher = false
             },
+            onDeleteCustom = { id ->
+                onDeleteCustomProgram(id)
+            },
             onCreateNew = {
                 showProgramSwitcher = false
                 showCreateProgram = true
@@ -397,6 +407,7 @@ fun WorkoutScheduleScreen(
     restActivityDayKey?.let { key ->
         LogRestActivityDialog(
             dayKey = key,
+            isSaving = isSavingWorkout,
             onSave = { title, type, mins, notes ->
                 onLogRestActivity(key, title, type, mins, notes)
                 restActivityDayKey = null
@@ -671,15 +682,24 @@ private fun ProgramSwitcherDialog(
     programs: List<WorkoutProgram>,
     activeId: String,
     onSelect: (String) -> Unit,
+    onDeleteCustom: (String) -> Unit,
     onCreateNew: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalScienceLiftColors.current
+    var pendingDeleteProgram by remember { mutableStateOf<WorkoutProgram?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Select Training Program", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 programs.forEach { prog ->
                     val selected = prog.id == activeId
                     Surface(
@@ -690,13 +710,34 @@ private fun ProgramSwitcherDialog(
                             .fillMaxWidth()
                             .clickable { onSelect(prog.id) }
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(prog.name, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${prog.phaseLabel} • ${prog.days.count { !it.restDay }} training days/wk",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(prog.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "${prog.phaseLabel} • ${prog.days.count { !it.restDay }} training days/wk",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (prog.custom && programs.size > 1) {
+                                IconButton(
+                                    onClick = { pendingDeleteProgram = prog },
+                                    modifier = Modifier.testTag("delete_program_${prog.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete ${prog.name}",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -714,6 +755,26 @@ private fun ProgramSwitcherDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+
+    pendingDeleteProgram?.let { toDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteProgram = null },
+            title = { Text("Delete custom split?") },
+            text = { Text("Remove \"${toDelete.name}\" from your saved splits? Your past workout logs will be kept.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onDeleteCustom(toDelete.id)
+                        pendingDeleteProgram = null
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteProgram = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -779,21 +840,54 @@ private fun CreateCustomRoutineDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val starterExercises = StarterCatalog.defaultExercises("").take(4)
-                    val builtDays = ORDERED_DAYS.mapIndexed { idx, dayKey ->
+                    val catalog = StarterCatalog.defaultExercises("")
+                    val pushPool = catalog.filter { it.primaryMuscle in setOf("Chest", "Shoulders", "Triceps") }.take(4)
+                    val pullPool = catalog.filter { it.primaryMuscle in setOf("Back", "Biceps") }.take(4)
+                    val lowerPool = catalog.filter { it.primaryMuscle in setOf("Quadriceps", "Hamstrings", "Glutes", "Calves") }.take(4)
+                    var activeDayCounter = 0
+
+                    val builtDays = ORDERED_DAYS.map { dayKey ->
                         if (dayKey in selectedDays) {
-                            val title = when (idx % 3) {
-                                0 -> "Push Focus"
-                                1 -> "Pull Focus"
-                                else -> "Lower Focus"
+                            val slot = activeDayCounter % 3
+                            activeDayCounter += 1
+                            val (title, subtitle, pool, muscles) = when (slot) {
+                                0 -> Quadruple(
+                                    "Push Focus",
+                                    "Chest, Shoulders & Triceps",
+                                    pushPool.ifEmpty { catalog.take(4) },
+                                    listOf(
+                                        TargetMuscleShare("Chest", 50, "upper"),
+                                        TargetMuscleShare("Shoulders", 25, "upper"),
+                                        TargetMuscleShare("Triceps", 25, "upper")
+                                    )
+                                )
+                                1 -> Quadruple(
+                                    "Pull Focus",
+                                    "Back & Biceps",
+                                    pullPool.ifEmpty { catalog.take(4) },
+                                    listOf(
+                                        TargetMuscleShare("Back", 65, "upper"),
+                                        TargetMuscleShare("Biceps", 35, "upper")
+                                    )
+                                )
+                                else -> Quadruple(
+                                    "Lower Focus",
+                                    "Quads, Glutes & Hamstrings",
+                                    lowerPool.ifEmpty { catalog.take(4) },
+                                    listOf(
+                                        TargetMuscleShare("Quadriceps", 50, "lower"),
+                                        TargetMuscleShare("Glutes", 25, "lower"),
+                                        TargetMuscleShare("Hamstrings", 25, "lower")
+                                    )
+                                )
                             }
                             DayTemplate(
                                 dayKey = dayKey,
                                 title = title,
-                                focusSubtitle = selectedGoal.label,
+                                focusSubtitle = subtitle,
                                 restDay = false,
-                                targetMuscles = listOf(TargetMuscleShare("Chest", 50, "upper"), TargetMuscleShare("Back", 50, "upper")),
-                                exercises = starterExercises.map {
+                                targetMuscles = muscles,
+                                exercises = pool.map {
                                     ExercisePrescription(it.id, it.name, it.primaryMuscle, 3, 8, 12, it.unilateral, it.defaultRestSeconds, it.thumbnailKey)
                                 }
                             )
@@ -811,9 +905,12 @@ private fun CreateCustomRoutineDialog(
     )
 }
 
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
 @Composable
 private fun LogRestActivityDialog(
     dayKey: String,
+    isSaving: Boolean,
     onSave: (String, ActivityType, Int, String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -859,8 +956,11 @@ private fun LogRestActivityDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(title, type, minutes.toIntOrNull() ?: 25, notes) }) {
-                Text("Log Activity")
+            Button(
+                enabled = !isSaving,
+                onClick = { onSave(title, type, minutes.toIntOrNull() ?: 25, notes) }
+            ) {
+                Text(if (isSaving) "Saving..." else "Log Activity")
             }
         },
         dismissButton = {

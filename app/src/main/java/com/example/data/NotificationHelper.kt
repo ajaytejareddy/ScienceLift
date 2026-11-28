@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -25,8 +26,21 @@ object NotificationHelper {
     const val CHANNEL_REMINDERS = "sciencelift_reminders"
     const val CHANNEL_REST_TIMER = "sciencelift_rest_timer"
     private const val REMINDER_REQUEST_CODE = 4101
+    private const val REST_ALARM_REQUEST_CODE = 4102
     private const val REMINDER_NOTIF_ID = 4201
     private const val REST_NOTIF_ID = 4202
+
+    private const val PREFS_NAME = "sciencelift_reminder_prefs"
+    private const val KEY_REMINDER_ENABLED = "reminder_enabled"
+    private const val KEY_REMINDER_HOUR = "reminder_hour"
+    private const val KEY_REMINDER_MINUTE = "reminder_minute"
+    private const val KEY_REMINDER_DAYS = "reminder_days"
+    private const val KEY_DAY_TITLE_PREFIX = "day_title_"
+    private const val KEY_LAST_FIRED_REST_SESSION = "last_fired_rest_session"
+
+    internal const val EXTRA_REST_EXERCISE = "extra_rest_exercise"
+    internal const val EXTRA_REST_VIBRATE = "extra_rest_vibrate"
+    internal const val EXTRA_REST_SESSION_ID = "extra_rest_session_id"
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -61,10 +75,6 @@ object NotificationHelper {
         }
     }
 
-    private const val PREFS_NAME = "sciencelift_reminder_prefs"
-    private const val KEY_REMINDER_DAYS = "reminder_days"
-    private const val KEY_DAY_TITLE_PREFIX = "day_title_"
-
     fun scheduleDailyReminder(
         context: Context,
         enabled: Boolean,
@@ -74,8 +84,13 @@ object NotificationHelper {
         dayTitles: Map<String, String> = emptyMap()
     ) {
         createChannels(context)
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().apply {
+            putBoolean(KEY_REMINDER_ENABLED, enabled)
+            putInt(KEY_REMINDER_HOUR, safeHour)
+            putInt(KEY_REMINDER_MINUTE, safeMinute)
             putStringSet(KEY_REMINDER_DAYS, reminderDays.toSet())
             ORDERED_DAYS.forEach { dayKey ->
                 val title = dayTitles[dayKey]
@@ -88,6 +103,52 @@ object NotificationHelper {
             apply()
         }
 
+        applyDailyReminderAlarm(
+            context = context,
+            enabled = enabled,
+            hour = safeHour,
+            minute = safeMinute,
+            hasDays = reminderDays.isNotEmpty()
+        )
+    }
+
+    fun updateReminderDayTitles(context: Context, dayTitles: Map<String, String>) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            ORDERED_DAYS.forEach { dayKey ->
+                val title = dayTitles[dayKey]
+                if (!title.isNullOrBlank()) {
+                    putString(KEY_DAY_TITLE_PREFIX + dayKey, title)
+                } else {
+                    remove(KEY_DAY_TITLE_PREFIX + dayKey)
+                }
+            }
+            apply()
+        }
+    }
+
+    fun rescheduleFromSavedPrefs(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(KEY_REMINDER_ENABLED, false)
+        val hour = prefs.getInt(KEY_REMINDER_HOUR, 18)
+        val minute = prefs.getInt(KEY_REMINDER_MINUTE, 0)
+        val days = prefs.getStringSet(KEY_REMINDER_DAYS, emptySet()).orEmpty()
+        applyDailyReminderAlarm(
+            context = context,
+            enabled = enabled,
+            hour = hour,
+            minute = minute,
+            hasDays = days.isNotEmpty()
+        )
+    }
+
+    private fun applyDailyReminderAlarm(
+        context: Context,
+        enabled: Boolean,
+        hour: Int,
+        minute: Int,
+        hasDays: Boolean
+    ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, WorkoutReminderReceiver::class.java)
         val pendingIntent = PendingIntent.getBroadcast(
@@ -97,7 +158,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        if (!enabled || reminderDays.isEmpty()) {
+        if (!enabled || !hasDays) {
             alarmManager.cancel(pendingIntent)
             return
         }
@@ -119,6 +180,67 @@ object NotificationHelper {
             AlarmManager.INTERVAL_DAY,
             pendingIntent
         )
+    }
+
+    fun scheduleRestCompleteAlarm(
+        context: Context,
+        delaySeconds: Int,
+        exerciseName: String,
+        vibrate: Boolean,
+        timerSessionId: String
+    ) {
+        createChannels(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, RestTimerCompleteReceiver::class.java).apply {
+            putExtra(EXTRA_REST_EXERCISE, exerciseName)
+            putExtra(EXTRA_REST_VIBRATE, vibrate)
+            putExtra(EXTRA_REST_SESSION_ID, timerSessionId)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            REST_ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAtElapsed = SystemClock.elapsedRealtime() + delaySeconds.coerceAtLeast(1) * 1000L
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                triggerAtElapsed,
+                pendingIntent
+            )
+        } else {
+            alarmManager.set(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                triggerAtElapsed,
+                pendingIntent
+            )
+        }
+    }
+
+    fun cancelRestCompleteAlarm(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, RestTimerCompleteReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            REST_ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pendingIntent != null) {
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
+        }
+    }
+
+    @Synchronized
+    internal fun claimRestNotificationOnce(context: Context, timerSessionId: String): Boolean {
+        if (timerSessionId.isBlank()) return true
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastFired = prefs.getString(KEY_LAST_FIRED_REST_SESSION, null)
+        if (lastFired == timerSessionId) return false
+        prefs.edit().putString(KEY_LAST_FIRED_REST_SESSION, timerSessionId).apply()
+        return true
     }
 
     internal fun shouldFireReminderToday(context: Context, dayKey: String = todayDayKey()): Boolean {
@@ -160,12 +282,29 @@ object NotificationHelper {
         NotificationManagerCompat.from(context).notify(REMINDER_NOTIF_ID, notification)
     }
 
-    fun notifyRestComplete(context: Context, exerciseName: String, vibrate: Boolean) {
+    fun notifyRestComplete(
+        context: Context,
+        exerciseName: String,
+        vibrate: Boolean,
+        timerSessionId: String = ""
+    ) {
+        if (!claimRestNotificationOnce(context, timerSessionId)) return
+        cancelRestCompleteAlarm(context)
         createChannels(context)
         if (vibrate) {
             triggerHapticBuzz(context)
         }
         if (!hasNotificationPermission(context)) return
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPending = PendingIntent.getActivity(
+            context,
+            101,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_REST_TIMER)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -173,6 +312,7 @@ object NotificationHelper {
             .setContentText("Ready for your next set of $exerciseName.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .setContentIntent(contentPending)
             .build()
 
         NotificationManagerCompat.from(context).notify(REST_NOTIF_ID, notification)
@@ -207,6 +347,30 @@ class WorkoutReminderReceiver : BroadcastReceiver() {
             context = context,
             title = "Time to Train — $label",
             body = "Log your sets, track progressive overload, and keep your streak alive."
+        )
+    }
+}
+
+class BootCompletedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            NotificationHelper.rescheduleFromSavedPrefs(context)
+        }
+    }
+}
+
+class RestTimerCompleteReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val exerciseName = intent.getStringExtra(NotificationHelper.EXTRA_REST_EXERCISE)
+            ?.takeIf { it.isNotBlank() } ?: "your next exercise"
+        val vibrate = intent.getBooleanExtra(NotificationHelper.EXTRA_REST_VIBRATE, true)
+        val sessionId = intent.getStringExtra(NotificationHelper.EXTRA_REST_SESSION_ID).orEmpty()
+        NotificationHelper.notifyRestComplete(
+            context = context,
+            exerciseName = exerciseName,
+            vibrate = vibrate,
+            timerSessionId = sessionId
         )
     }
 }

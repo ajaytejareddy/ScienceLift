@@ -1,14 +1,18 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.ActiveWorkoutDraftStore
 import com.example.data.ActivityType
 import com.example.data.AiProgressReview
 import com.example.data.DayTemplate
 import com.example.data.EffortLevel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.Timestamp
 import java.util.Calendar
 import java.util.UUID
@@ -175,11 +179,15 @@ class TrainingViewModel(
     private val _activeDraft = MutableStateFlow<ActiveWorkoutDraft?>(null)
     val activeDraft: StateFlow<ActiveWorkoutDraft?> = _activeDraft.asStateFlow()
 
+    private val _isSavingWorkout = MutableStateFlow(false)
+    val isSavingWorkout: StateFlow<Boolean> = _isSavingWorkout.asStateFlow()
+
     private val _completedSummary = MutableStateFlow<WorkoutSession?>(null)
     val completedSummary: StateFlow<WorkoutSession?> = _completedSummary.asStateFlow()
 
     private var elapsedJob: Job? = null
     private var restTimerJob: Job? = null
+    private var activeRestSessionId: String = ""
 
     // AI Coach State
     private val _aiReviewGenerating = MutableStateFlow(false)
@@ -194,6 +202,32 @@ class TrainingViewModel(
     private val _coachHistory = MutableStateFlow<List<Pair<Boolean, String>>>(emptyList())
     val coachHistory: StateFlow<List<Pair<Boolean, String>>> = _coachHistory.asStateFlow()
 
+    private var coachStreamJob: Job? = null
+
+    private fun currentDraftOwnerUid(): String =
+        if (isDemoMode) "demo_local" else Firebase.auth.currentUser?.uid.orEmpty()
+
+    private fun persistDraftSnapshot(draft: ActiveWorkoutDraft?) {
+        val uid = currentDraftOwnerUid()
+        if (uid.isBlank()) return
+        if (draft == null) {
+            ActiveWorkoutDraftStore.clear(getApplication(), uid)
+        } else {
+            ActiveWorkoutDraftStore.save(getApplication(), uid, draft)
+        }
+    }
+
+    private fun updateActiveDraft(persist: Boolean = true, transform: (ActiveWorkoutDraft?) -> ActiveWorkoutDraft?) {
+        var updated: ActiveWorkoutDraft? = null
+        _activeDraft.update { current ->
+            updated = transform(current)
+            updated
+        }
+        if (persist) {
+            persistDraftSnapshot(updated)
+        }
+    }
+
     init {
         if (!isDemoMode) {
             viewModelScope.launch {
@@ -204,7 +238,23 @@ class TrainingViewModel(
                 }
             }
         }
+        restoreSavedActiveDraft()
         refreshHealthConnect(showFeedback = false)
+    }
+
+    private fun restoreSavedActiveDraft() {
+        val uid = currentDraftOwnerUid()
+        if (uid.isBlank()) return
+        val restored = ActiveWorkoutDraftStore.restore(getApplication(), uid) ?: return
+        _activeDraft.value = restored
+        startElapsedClock()
+        if (restored.restTimerRemainingSec > 0 && restored.restTimerEndWallClockMs > System.currentTimeMillis()) {
+            startRestTimer(
+                seconds = restored.restTimerRemainingSec,
+                exerciseName = restored.restTimerExerciseName,
+                scheduleAlarm = true
+            )
+        }
     }
 
     fun retryCloudSync() {
@@ -390,6 +440,8 @@ class TrainingViewModel(
     // --- PROGRAM & EXERCISE MANAGEMENT ---
 
     fun createCustomProgram(name: String, goal: FitnessGoal, trainingDays: List<DayTemplate>) {
+        val normalizedDays = trainingDays.map { recalculateMuscles(it) }
+        val dayTitles = normalizedDays.associate { it.dayKey to it.title }
         if (isDemoMode) {
             val newId = "demo_prog_${UUID.randomUUID().toString().take(8)}"
             val program = WorkoutProgram(
@@ -398,11 +450,12 @@ class TrainingViewModel(
                 name = name.trim().ifBlank { "Custom Split" },
                 phaseLabel = "Custom • ${goal.label}",
                 goal = goal.name,
-                days = trainingDays,
+                days = normalizedDays,
                 custom = true
             )
             _demoPrograms.update { it + program }
             _demoProfile.update { it.copy(activeProgramId = newId, goal = goal.name) }
+            NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
             _statusMessage.value = "Created & activated ${program.name}"
             return
         }
@@ -413,13 +466,14 @@ class TrainingViewModel(
                 name = name.trim().ifBlank { "Custom Split" },
                 phaseLabel = "Custom • ${goal.label}",
                 goal = goal.name,
-                days = trainingDays,
+                days = normalizedDays,
                 custom = true
             )
             val res = repo!!.saveProgram(program, isNew = true)
             if (res.isSuccess) {
                 val newId = res.getOrThrow()
                 repo.updateProfilePreferences(activeProgramId = newId, goal = goal)
+                NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
                 _statusMessage.value = "Created & activated ${program.name}"
             } else {
                 _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to save routine"
@@ -427,19 +481,62 @@ class TrainingViewModel(
         }
     }
 
+    fun deleteCustomProgram(programId: String) {
+        val allPrograms = (programsState.value as? UiState.Success)?.data.orEmpty()
+        val target = allPrograms.firstOrNull { it.id == programId } ?: return
+        if (!target.custom) {
+            _statusMessage.value = "Built-in starter splits cannot be deleted."
+            return
+        }
+        val remaining = allPrograms.filterNot { it.id == programId }
+        val fallbackProgram = remaining.firstOrNull()
+        val isDeletingActive = activeProgram.value?.id == programId
+
+        if (isDemoMode) {
+            _demoPrograms.update { list -> list.filterNot { it.id == programId } }
+            if (isDeletingActive && fallbackProgram != null) {
+                _demoProfile.update { it.copy(activeProgramId = fallbackProgram.id) }
+                NotificationHelper.updateReminderDayTitles(
+                    getApplication(),
+                    fallbackProgram.days.associate { it.dayKey to it.title }
+                )
+            }
+            _statusMessage.value = "Deleted ${target.name}"
+            return
+        }
+        viewModelScope.launch {
+            if (isDeletingActive && fallbackProgram != null) {
+                repo!!.updateProfilePreferences(activeProgramId = fallbackProgram.id)
+                NotificationHelper.updateReminderDayTitles(
+                    getApplication(),
+                    fallbackProgram.days.associate { it.dayKey to it.title }
+                )
+            }
+            val res = repo!!.deleteProgram(programId)
+            _statusMessage.value = if (res.isSuccess) {
+                "Deleted ${target.name}"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to delete split"
+            }
+        }
+    }
+
     fun updateDayInActiveProgram(updatedDay: DayTemplate) {
         val current = activeProgram.value ?: return
         val newDays = current.days.map { if (it.dayKey == updatedDay.dayKey) recalculateMuscles(updatedDay) else it }
+        val dayTitles = newDays.associate { it.dayKey to it.title }
         if (isDemoMode) {
             _demoPrograms.update { list ->
                 list.map { if (it.id == current.id) it.copy(days = newDays) else it }
             }
+            NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
             _statusMessage.value = "Updated ${updatedDay.title}"
             return
         }
         viewModelScope.launch {
             val res = repo!!.saveProgram(current.copy(days = newDays), isNew = false)
             if (res.isSuccess) {
+                NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
                 _statusMessage.value = "Updated ${updatedDay.title}"
             } else {
                 _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to update workout day"
@@ -541,7 +638,10 @@ class TrainingViewModel(
             )
         }
 
-        _activeDraft.value = ActiveWorkoutDraft(
+        restTimerJob?.cancel()
+        NotificationHelper.cancelRestCompleteAlarm(getApplication())
+
+        val newDraft = ActiveWorkoutDraft(
             programId = prog?.id ?: "prog_ulppl",
             dayKey = day.dayKey,
             title = day.title,
@@ -550,6 +650,8 @@ class TrainingViewModel(
             elapsedSeconds = 0,
             exercises = exerciseDrafts
         )
+        _activeDraft.value = newDraft
+        persistDraftSnapshot(newDraft)
         startElapsedClock()
     }
 
@@ -559,15 +661,15 @@ class TrainingViewModel(
             while (true) {
                 delay(1000L)
                 _activeDraft.update { draft ->
-                    draft?.copy(elapsedSeconds = ((System.currentTimeMillis() - draft.startedAtMillis) / 1000L).toInt())
+                    draft?.copy(elapsedSeconds = ((System.currentTimeMillis() - draft.startedAtMillis) / 1000L).toInt().coerceAtLeast(0))
                 }
             }
         }
     }
 
     fun toggleExerciseExpanded(exerciseIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
                     if (idx == exerciseIndex) ex.copy(expanded = !ex.expanded) else ex
@@ -577,8 +679,8 @@ class TrainingViewModel(
     }
 
     fun updateExerciseNotes(exerciseIndex: Int, notes: String) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
                     if (idx == exerciseIndex) ex.copy(notes = notes.take(300)) else ex
@@ -588,8 +690,8 @@ class TrainingViewModel(
     }
 
     fun updateSetWeightReps(exerciseIndex: Int, setIndex: Int, weightLbs: Double, reps: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
                     if (eIdx != exerciseIndex) ex
@@ -629,12 +731,8 @@ class TrainingViewModel(
         val isPr = temp.estimatedOneRm() > 0.0 &&
             (ex.historicalBest1Rm <= 0.0 || temp.estimatedOneRm() > ex.historicalBest1Rm)
 
-        if (!wasAlreadyCompleted) {
-            startRestTimer(ex.restSeconds, ex.name)
-        }
-
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, item ->
                     if (eIdx != exerciseIndex) item
@@ -646,19 +744,15 @@ class TrainingViewModel(
                 }
             )
         }
-    }
 
-    fun toggleSetCompletedOrCycleEffort(exerciseIndex: Int, setIndex: Int) {
-        val currentDraft = _activeDraft.value ?: return
-        val ex = currentDraft.exercises.getOrNull(exerciseIndex) ?: return
-        val set = ex.sets.getOrNull(setIndex) ?: return
-        val nextEffort = if (!set.completed) EffortLevel.MODERATE else EffortLevel.safeValueOf(set.effortLevel).next()
-        completeSetWithEffort(exerciseIndex, setIndex, nextEffort)
+        if (!wasAlreadyCompleted) {
+            startRestTimer(ex.restSeconds, ex.name)
+        }
     }
 
     fun uncheckSet(exerciseIndex: Int, setIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, item ->
                     if (eIdx != exerciseIndex) item
@@ -673,8 +767,8 @@ class TrainingViewModel(
     }
 
     fun addSetToActiveExercise(exerciseIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
                     if (idx != exerciseIndex) ex
@@ -695,8 +789,8 @@ class TrainingViewModel(
     }
 
     fun toggleWarmupExpanded(exerciseIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
                     if (idx == exerciseIndex) ex.copy(warmupExpanded = !ex.warmupExpanded) else ex
@@ -706,8 +800,8 @@ class TrainingViewModel(
     }
 
     fun addWarmupSetToActiveExercise(exerciseIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
                     if (idx != exerciseIndex || ex.warmupSets.size >= 15) ex
@@ -731,8 +825,8 @@ class TrainingViewModel(
     }
 
     fun generateWarmupRampForExercise(exerciseIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
                     if (idx != exerciseIndex) ex
@@ -761,8 +855,8 @@ class TrainingViewModel(
     }
 
     fun updateWarmupSetWeightReps(exerciseIndex: Int, warmupIndex: Int, weightLbs: Double, reps: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
                     if (eIdx != exerciseIndex) ex
@@ -783,8 +877,8 @@ class TrainingViewModel(
     }
 
     fun toggleWarmupSetCompleted(exerciseIndex: Int, warmupIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
                     if (eIdx != exerciseIndex) ex
@@ -814,8 +908,8 @@ class TrainingViewModel(
     }
 
     fun removeWarmupSet(exerciseIndex: Int, warmupIndex: Int) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
                     if (eIdx != exerciseIndex) ex
@@ -834,8 +928,8 @@ class TrainingViewModel(
     }
 
     fun addExerciseToActiveWorkout(def: ExerciseDefinition) {
-        _activeDraft.update { draft ->
-            draft ?: return@update null
+        updateActiveDraft { draft ->
+            draft ?: return@updateActiveDraft null
             val newEx = LoggedExerciseDraft(
                 exerciseId = def.id,
                 name = def.name,
@@ -854,29 +948,58 @@ class TrainingViewModel(
         }
     }
 
-    fun startRestTimer(seconds: Int, exerciseName: String) {
+    fun startRestTimer(seconds: Int, exerciseName: String, scheduleAlarm: Boolean = true) {
         restTimerJob?.cancel()
         val safeSec = seconds.coerceIn(10, 600)
-        _activeDraft.update {
+        val targetElapsedMs = SystemClock.elapsedRealtime() + safeSec * 1000L
+        val targetWallClockMs = System.currentTimeMillis() + safeSec * 1000L
+        val sessionId = UUID.randomUUID().toString()
+        activeRestSessionId = sessionId
+
+        updateActiveDraft {
             it?.copy(
                 restTimerRemainingSec = safeSec,
                 restTimerTotalSec = safeSec,
-                restTimerExerciseName = exerciseName
+                restTimerExerciseName = exerciseName,
+                restTimerEndWallClockMs = targetWallClockMs
             )
         }
+
+        if (scheduleAlarm && restTimerAlertEnabled.value) {
+            NotificationHelper.scheduleRestCompleteAlarm(
+                context = getApplication(),
+                delaySeconds = safeSec,
+                exerciseName = exerciseName,
+                vibrate = hapticCueEnabled.value,
+                timerSessionId = sessionId
+            )
+        } else {
+            NotificationHelper.cancelRestCompleteAlarm(getApplication())
+        }
+
         restTimerJob = viewModelScope.launch {
-            var remaining = safeSec
-            while (remaining > 0) {
-                delay(1000L)
-                remaining -= 1
-                _activeDraft.update { it?.copy(restTimerRemainingSec = remaining) }
-            }
-            if (restTimerAlertEnabled.value) {
-                NotificationHelper.notifyRestComplete(
-                    context = getApplication(),
-                    exerciseName = exerciseName,
-                    vibrate = hapticCueEnabled.value
-                )
+            while (true) {
+                val remainingMs = targetElapsedMs - SystemClock.elapsedRealtime()
+                val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+                _activeDraft.update { current ->
+                    current?.copy(
+                        restTimerRemainingSec = remainingSec,
+                        restTimerEndWallClockMs = if (remainingSec > 0) targetWallClockMs else 0L
+                    )
+                }
+                if (remainingSec <= 0) {
+                    persistDraftSnapshot(_activeDraft.value)
+                    if (restTimerAlertEnabled.value) {
+                        NotificationHelper.notifyRestComplete(
+                            context = getApplication(),
+                            exerciseName = exerciseName,
+                            vibrate = hapticCueEnabled.value,
+                            timerSessionId = sessionId
+                        )
+                    }
+                    break
+                }
+                delay(250L)
             }
         }
     }
@@ -893,16 +1016,28 @@ class TrainingViewModel(
 
     fun stopRestTimer() {
         restTimerJob?.cancel()
-        _activeDraft.update { it?.copy(restTimerRemainingSec = 0, restTimerTotalSec = 0) }
+        activeRestSessionId = ""
+        NotificationHelper.cancelRestCompleteAlarm(getApplication())
+        updateActiveDraft {
+            it?.copy(
+                restTimerRemainingSec = 0,
+                restTimerTotalSec = 0,
+                restTimerEndWallClockMs = 0L
+            )
+        }
     }
 
     fun discardActiveWorkout() {
         elapsedJob?.cancel()
         restTimerJob?.cancel()
+        activeRestSessionId = ""
+        NotificationHelper.cancelRestCompleteAlarm(getApplication())
         _activeDraft.value = null
+        persistDraftSnapshot(null)
     }
 
-    fun finishActiveWorkout() {
+    fun finishActiveWorkout(onSaved: () -> Unit = {}) {
+        if (_isSavingWorkout.value) return
         val draft = _activeDraft.value ?: return
         val loggedExercises = draft.exercises.map { ex ->
             val persistedWarmups = ex.warmupSets
@@ -937,6 +1072,7 @@ class TrainingViewModel(
             notes = draft.sessionNotes.takeIf { it.isNotBlank() }
         )
 
+        _isSavingWorkout.value = true
         if (isDemoMode) {
             val savedSession = session.copy(
                 id = "demo_session_${UUID.randomUUID().toString().take(8)}",
@@ -947,14 +1083,22 @@ class TrainingViewModel(
             _demoWorkouts.update { listOf(savedSession) + it }
             elapsedJob?.cancel()
             restTimerJob?.cancel()
+            activeRestSessionId = ""
+            NotificationHelper.cancelRestCompleteAlarm(getApplication())
             _activeDraft.value = null
+            persistDraftSnapshot(null)
             _completedSummary.value = savedSession
+            onSaved()
             viewModelScope.launch {
-                val synced = tryWriteWorkoutToHealthConnect(savedSession, draft.startedAtMillis)
-                _statusMessage.value = if (synced) {
-                    "Workout saved locally & synced to Health Connect!"
-                } else {
-                    "Workout saved locally (Demo Mode)!"
+                try {
+                    val synced = tryWriteWorkoutToHealthConnect(savedSession, draft.startedAtMillis)
+                    _statusMessage.value = if (synced) {
+                        "Workout saved locally & synced to Health Connect!"
+                    } else {
+                        "Workout saved locally (Demo Mode)!"
+                    }
+                } finally {
+                    _isSavingWorkout.value = false
                 }
             }
             return
@@ -967,26 +1111,34 @@ class TrainingViewModel(
         val newActiveDays = countDistinctTrainingDays(projectedSessions)
         val startedAtMillis = draft.startedAtMillis
         viewModelScope.launch {
-            val res = repo!!.logWorkoutSession(
-                session = session,
-                newTotalWorkouts = newTotalWorkouts,
-                newTotalVolumeLbs = newTotalVolumeLbs,
-                newStreakDays = newActiveDays.coerceAtLeast(1)
-            )
-            if (res.isSuccess) {
-                val saved = session.copy(id = res.getOrThrow())
-                elapsedJob?.cancel()
-                restTimerJob?.cancel()
-                _activeDraft.value = null
-                _completedSummary.value = saved
-                val synced = tryWriteWorkoutToHealthConnect(saved, startedAtMillis)
-                _statusMessage.value = if (synced) {
-                    "Workout saved & synced to Health Connect!"
+            try {
+                val res = repo!!.logWorkoutSession(
+                    session = session,
+                    newTotalWorkouts = newTotalWorkouts,
+                    newTotalVolumeLbs = newTotalVolumeLbs,
+                    newStreakDays = newActiveDays.coerceAtLeast(1)
+                )
+                if (res.isSuccess) {
+                    val saved = session.copy(id = res.getOrThrow())
+                    elapsedJob?.cancel()
+                    restTimerJob?.cancel()
+                    activeRestSessionId = ""
+                    NotificationHelper.cancelRestCompleteAlarm(getApplication())
+                    _activeDraft.value = null
+                    persistDraftSnapshot(null)
+                    _completedSummary.value = saved
+                    onSaved()
+                    val synced = tryWriteWorkoutToHealthConnect(saved, startedAtMillis)
+                    _statusMessage.value = if (synced) {
+                        "Workout saved & synced to Health Connect!"
+                    } else {
+                        "Workout saved to cloud!"
+                    }
                 } else {
-                    "Workout saved to cloud!"
+                    _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to save workout"
                 }
-            } else {
-                _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to save workout"
+            } finally {
+                _isSavingWorkout.value = false
             }
         }
     }
@@ -1002,6 +1154,7 @@ class TrainingViewModel(
     }
 
     fun logRestDayActivity(dayKey: String, title: String, activityType: ActivityType, durationMinutes: Int, notes: String) {
+        if (_isSavingWorkout.value) return
         val session = WorkoutSession(
             programId = activeProgram.value?.id.orEmpty(),
             dayKey = dayKey,
@@ -1015,6 +1168,7 @@ class TrainingViewModel(
             exercises = emptyList(),
             notes = notes.takeIf { it.isNotBlank() }
         )
+        _isSavingWorkout.value = true
         if (isDemoMode) {
             val saved = session.copy(
                 id = "demo_rest_${UUID.randomUUID().toString().take(8)}",
@@ -1024,25 +1178,33 @@ class TrainingViewModel(
             )
             _demoWorkouts.update { listOf(saved) + it }
             viewModelScope.launch {
-                val synced = tryWriteWorkoutToHealthConnect(saved)
-                _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+                try {
+                    val synced = tryWriteWorkoutToHealthConnect(saved)
+                    _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+                } finally {
+                    _isSavingWorkout.value = false
+                }
             }
             return
         }
         val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
         val projectedSessions = listOf(session.copy(createdAt = Timestamp.now())) + existingSessions
         viewModelScope.launch {
-            val res = repo!!.logWorkoutSession(
-                session = session,
-                newTotalWorkouts = projectedSessions.size,
-                newTotalVolumeLbs = projectedSessions.sumOf { it.totalVolumeLbs },
-                newStreakDays = countDistinctTrainingDays(projectedSessions).coerceAtLeast(1)
-            )
-            if (res.isSuccess) {
-                val synced = tryWriteWorkoutToHealthConnect(session.copy(id = res.getOrThrow()))
-                _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
-            } else {
-                _statusMessage.value = "Failed to log activity"
+            try {
+                val res = repo!!.logWorkoutSession(
+                    session = session,
+                    newTotalWorkouts = projectedSessions.size,
+                    newTotalVolumeLbs = projectedSessions.sumOf { it.totalVolumeLbs },
+                    newStreakDays = countDistinctTrainingDays(projectedSessions).coerceAtLeast(1)
+                )
+                if (res.isSuccess) {
+                    val synced = tryWriteWorkoutToHealthConnect(session.copy(id = res.getOrThrow()))
+                    _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+                } else {
+                    _statusMessage.value = "Failed to log activity"
+                }
+            } finally {
+                _isSavingWorkout.value = false
             }
         }
     }
@@ -1132,8 +1294,9 @@ class TrainingViewModel(
     fun askAiCoach(question: String) {
         val clean = question.trim()
         if (clean.isEmpty()) return
+        if (coachStreamJob?.isActive == true) return
         _coachHistory.update { it + (true to clean) }
-        viewModelScope.launch {
+        coachStreamJob = viewModelScope.launch {
             _coachChatState.value = AiStreamState.Loading
             val profile = (userProfileState.value as? UiState.Success)?.data
             val goal = FitnessGoal.safeValueOf(profile?.goal)

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +91,7 @@ fun ActiveWorkoutScreen(
     draft: ActiveWorkoutDraft,
     unitSystem: UnitSystem,
     exerciseLibrary: List<ExerciseDefinition>,
+    isSaving: Boolean = false,
     onMinimize: () -> Unit,
     onFinish: () -> Unit,
     onDiscard: () -> Unit,
@@ -116,11 +118,15 @@ fun ActiveWorkoutScreen(
 
     val ext = LocalScienceLiftColors.current
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    var showEmptyFinishDialog by remember { mutableStateOf(false) }
+    var showPartialFinishConfirm by remember { mutableStateOf(false) }
     var showAddExercise by remember { mutableStateOf(false) }
     var effortPickerTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     val doneCount = draft.exercises.count { it.allDone }
     val totalCount = draft.exercises.size.coerceAtLeast(1)
+    val completedWorkingSets = draft.exercises.sumOf { ex -> ex.sets.count { it.completed } }
+    val totalWorkingSets = draft.exercises.sumOf { it.sets.size }
 
     Column(
         modifier = Modifier
@@ -166,14 +172,32 @@ fun ActiveWorkoutScreen(
                 }
 
                 Button(
-                    onClick = onFinish,
+                    onClick = {
+                        when {
+                            isSaving -> Unit
+                            completedWorkingSets == 0 -> showEmptyFinishDialog = true
+                            completedWorkingSets < totalWorkingSets -> showPartialFinishConfirm = true
+                            else -> onFinish()
+                        }
+                    },
+                    enabled = !isSaving,
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("finish_workout_button")
                 ) {
-                    Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Finish", fontWeight = FontWeight.Bold)
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Saving...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Finish", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
@@ -319,6 +343,53 @@ fun ActiveWorkoutScreen(
                 }
             }
         }
+    }
+
+    if (showEmptyFinishDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmptyFinishDialog = false },
+            title = { Text("No Sets Completed Yet") },
+            text = {
+                Text("Check off at least one working set before saving, or discard this session so an empty workout isn't logged to your history or Health Connect.")
+            },
+            confirmButton = {
+                Button(onClick = { showEmptyFinishDialog = false }) {
+                    Text("Keep Training")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showEmptyFinishDialog = false
+                        onDiscard()
+                    }
+                ) {
+                    Text("Discard Workout", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
+    }
+
+    if (showPartialFinishConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPartialFinishConfirm = false },
+            title = { Text("Finish Workout Early?") },
+            text = {
+                Text("You completed $completedWorkingSets of $totalWorkingSets working sets. Unchecked sets won't be counted toward volume or PRs.")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSaving,
+                    onClick = {
+                        showPartialFinishConfirm = false
+                        onFinish()
+                    }
+                ) { Text("Finish & Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPartialFinishConfirm = false }) { Text("Keep Training") }
+            }
+        )
     }
 
     if (showDiscardConfirm) {

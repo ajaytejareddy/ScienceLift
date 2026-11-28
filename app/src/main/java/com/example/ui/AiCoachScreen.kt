@@ -307,6 +307,7 @@ fun AiCoachScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                val isBusy = chatState is AiStreamState.Loading || chatState is AiStreamState.Streaming
                                 listOf(
                                     "How should I progress my Back Squat this week?",
                                     "Is my hamstring vs quad volume balanced?",
@@ -314,6 +315,7 @@ fun AiCoachScreen(
                                 ).forEach { suggestion ->
                                     OutlinedButton(
                                         onClick = { onAskCoach(suggestion) },
+                                        enabled = !isBusy,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(suggestion, style = MaterialTheme.typography.bodySmall)

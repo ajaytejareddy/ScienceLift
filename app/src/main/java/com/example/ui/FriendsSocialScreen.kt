@@ -30,9 +30,11 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -87,6 +89,7 @@ fun FriendsSocialScreen(
     comments: List<SocialComment>,
     unitSystem: UnitSystem,
     onAddFriendCode: (String) -> Unit,
+    onRemoveFriend: (String) -> Unit = {},
     onShareWorkout: (WorkoutSession, String, SocialVisibility) -> Unit,
     onShareRoutine: (WorkoutProgram, String, SocialVisibility) -> Unit,
     onToggleKudos: (SocialPost) -> Unit,
@@ -104,6 +107,7 @@ fun FriendsSocialScreen(
     var feedTab by remember { mutableIntStateOf(0) }
     var showAddFriendDialog by remember { mutableStateOf(false) }
     var showComposerDialog by remember { mutableStateOf(false) }
+    var pendingRemoveFriend by remember { mutableStateOf<PublicProfile?>(null) }
 
     val posts = if (feedTab == 0) friendsFeed else communityFeed
 
@@ -233,10 +237,34 @@ fun FriendsSocialScreen(
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, ext.cardBorder),
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.width(156.dp)
+                                    modifier = Modifier.width(178.dp)
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(fp.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = fp.displayName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { pendingRemoveFriend = fp },
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .testTag("remove_friend_${fp.userId}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PersonRemove,
+                                                    contentDescription = "Remove ${fp.displayName}",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                         Text("${fp.totalWorkouts} workouts • ${fp.currentStreakDays}d streak", style = MaterialTheme.typography.bodySmall, color = ext.emerald)
                                         Text(fp.friendCode, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -468,6 +496,26 @@ fun FriendsSocialScreen(
                 ) { Text("Connect") }
             },
             dismissButton = { TextButton(onClick = { showAddFriendDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    pendingRemoveFriend?.let { friend ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveFriend = null },
+            title = { Text("Remove Training Partner?") },
+            text = { Text("Remove ${friend.displayName} from your friends list? You can always reconnect later with their friend code.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onRemoveFriend(friend.userId)
+                        pendingRemoveFriend = null
+                    }
+                ) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveFriend = null }) { Text("Cancel") }
+            }
         )
     }
 
