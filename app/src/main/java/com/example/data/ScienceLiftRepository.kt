@@ -176,6 +176,7 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("users").document(uid).collection("workouts")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(300)
                 .snapshots()
                 .map { snap -> snap.toObjects(WorkoutSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { handleStreamError(it, uid, path) }
@@ -188,6 +189,7 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("users").document(uid).collection("insights")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(50)
                 .snapshots()
                 .map { snap -> snap.toObjects(AiProgressReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { handleStreamError(it, uid, path) }
@@ -200,6 +202,7 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("socialPosts")
                 .whereArrayContains("audienceUids", uid)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(SocialPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -215,6 +218,7 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("socialPosts")
                 .whereEqualTo("visibility", SocialVisibility.COMMUNITY.name)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(SocialPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -230,9 +234,11 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         val query = if (post.visibility == SocialVisibility.COMMUNITY.name) {
             db.collection("socialPosts").document(post.id).collection("comments")
                 .whereEqualTo("visibility", SocialVisibility.COMMUNITY.name)
+                .limit(100)
         } else {
             db.collection("socialPosts").document(post.id).collection("comments")
                 .whereArrayContains("audienceUids", uid)
+                .limit(100)
         }
         emitAll(
             query.snapshots()

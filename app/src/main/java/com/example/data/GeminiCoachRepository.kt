@@ -4,6 +4,7 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -153,21 +154,31 @@ class GeminiCoachRepository {
         question: String,
         goal: FitnessGoal,
         activeProgramName: String,
-        recentSummary: String
+        recentSummary: String,
+        priorHistory: List<Pair<Boolean, String>> = emptyList()
     ): Flow<String> = flow {
-        val prompt = """
+        val contextSeed = """
             You are ScienceLift AI Coach — an evidence-based strength and hypertrophy coach.
             Keep answers concise (under 140 words), practical, and grounded in biomechanics and progressive overload.
             Athlete Goal: ${goal.label}
             Active Program: $activeProgramName
             Recent Training Context: $recentSummary
-
-            Athlete Question: $question
         """.trimIndent()
 
+        val chatHistory = buildList {
+            add(content(role = "user") { text(contextSeed) })
+            add(content(role = "model") { text("Ready. I have your training goal, active split, and recent metrics loaded.") })
+            priorHistory.takeLast(8).forEach { (isUser, message) ->
+                if (message.isNotBlank()) {
+                    add(content(role = if (isUser) "user" else "model") { text(message) })
+                }
+            }
+        }
+
+        val chat = coachChatModel.startChat(history = chatHistory)
         val accumulated = StringBuilder()
         withTimeout(60_000L) {
-            coachChatModel.generateContentStream(prompt).collect { chunk ->
+            chat.sendMessageStream(question).collect { chunk ->
                 val text = chunk.text.orEmpty()
                 if (text.isNotEmpty()) {
                     accumulated.append(text)

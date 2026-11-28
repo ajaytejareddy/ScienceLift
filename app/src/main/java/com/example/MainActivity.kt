@@ -143,7 +143,6 @@ private fun ScienceLiftAppRoot(
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isDemoMode by remember { mutableStateOf(false) }
-    var isSigningOut by remember { mutableStateOf(false) }
     var justSignedOut by remember { mutableStateOf(false) }
     var authSessionVersion by rememberSaveable { mutableIntStateOf(0) }
 
@@ -167,11 +166,7 @@ private fun ScienceLiftAppRoot(
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    if (isSigningOut) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-    } else if (currentUser == null && !isDemoMode) {
+    if (currentUser == null && !isDemoMode) {
         AuthScreen(
             onAuthSuccess = {
                 isDemoMode = false
@@ -199,17 +194,16 @@ private fun ScienceLiftAppRoot(
                         NotificationHelper.cancelRestCompleteAlarm(context)
                         isDemoMode = false
                     } else {
-                        // Unmount authenticated UI and clear ViewModels BEFORE signing out
-                        // so active Firestore listeners detach cleanly without PERMISSION_DENIED.
+                        // Clear local state and ViewModels BEFORE signing out so active
+                        // Firestore listeners detach cleanly without PERMISSION_DENIED,
+                        // then transition straight to AuthScreen without blocking on IPC.
                         ActiveWorkoutDraftStore.clear(context, uid)
                         NotificationHelper.cancelRestCompleteAlarm(context)
-                        isSigningOut = true
                         justSignedOut = true
                         authSessionVersion += 1
                         onClearViewModels()
                         signOutUser(credentialManager, scope) {
                             currentUser = null
-                            isSigningOut = false
                         }
                     }
                 }
@@ -284,6 +278,7 @@ private fun AuthenticatedScienceLiftApp(
     var pendingReplaceWorkoutDay by remember { mutableStateOf<DayTemplate?>(null) }
     var showAiCoach by remember { mutableStateOf(false) }
     var formGuideExerciseRef by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var resumeTick by remember { mutableIntStateOf(0) }
 
     val requestStartWorkoutDay: (DayTemplate) -> Unit = { day ->
         if (activeDraft != null) {
@@ -329,6 +324,7 @@ private fun AuthenticatedScienceLiftApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick += 1
                 trainingVm.refreshHealthConnect(showFeedback = false)
             }
         }
@@ -445,8 +441,12 @@ private fun AuthenticatedScienceLiftApp(
         activeProgram?.days?.firstOrNull { it.dayKey == key }
     }
     if (selectedDayTemplate != null) {
-        val thisWeek = currentWeekKey()
-        val isDoneThisWeek = workouts.any { it.weekKey == thisWeek && it.dayKey == selectedDayTemplate.dayKey }
+        val thisWeek = remember(resumeTick) { currentWeekKey() }
+        val isDoneThisWeek = workouts.any {
+            it.weekKey == thisWeek &&
+                it.dayKey == selectedDayTemplate.dayKey &&
+                (selectedDayTemplate.restDay || it.activityType == com.example.data.ActivityType.STRENGTH.name)
+        }
         WorkoutDetailScreen(
             day = selectedDayTemplate,
             isCompletedThisWeek = isDoneThisWeek,
@@ -581,7 +581,8 @@ private fun AuthenticatedScienceLiftApp(
                                 onStartWorkoutDay = requestStartWorkoutDay,
                                 onOpenScheduleTab = { selectedTab = MainTab.WORKOUT },
                                 onOpenProgressTab = { selectedTab = MainTab.PROGRESS },
-                                onOpenAiCoach = { showAiCoach = true }
+                                onOpenAiCoach = { showAiCoach = true },
+                                resumeTick = resumeTick
                             )
 
                             MainTab.WORKOUT -> WorkoutScheduleScreen(
@@ -600,7 +601,8 @@ private fun AuthenticatedScienceLiftApp(
                                 onCreateCustomProgram = trainingVm::createCustomProgram,
                                 onDeleteCustomProgram = trainingVm::deleteCustomProgram,
                                 onLogRestActivity = trainingVm::logRestDayActivity,
-                                onOpenAiCoach = { showAiCoach = true }
+                                onOpenAiCoach = { showAiCoach = true },
+                                resumeTick = resumeTick
                             )
 
                             MainTab.PROGRESS -> ProgressAnalyticsScreen(
@@ -684,6 +686,8 @@ private fun AuthenticatedScienceLiftApp(
                                     )
                                 },
                                 onSaveCustomExercise = { def -> trainingVm.saveCustomExercise(def, isNew = true) },
+                                onDeleteExercise = trainingVm::deleteExercise,
+                                onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName },
                                 onFeedback = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },

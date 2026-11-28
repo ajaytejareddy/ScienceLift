@@ -4,6 +4,17 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.3.3] - Instant Sign-Out, Faster Health Sync & Coach Polish
+
+### Fixed & Improved
+- **Instant Sign-Out:** Eliminated the 5-second blank loading spinner when tapping Sign Out—Firebase sign-out and navigation to the login screen now happen immediately while Google credential cleanup finishes in the background.
+- **Faster Parallel Health Connect Sync:** All 8 wearable/recovery queries now execute concurrently with a 45-second resume cooldown, making wearable refreshes faster while keeping manual Sync instant.
+- **Multi-Turn AI Coach & Actionable Recommendations:** AI Coach chat now remembers recent conversation turns for natural follow-up questions, and tapping **Apply** on an AI recommendation adds the suggested cue directly into the matching exercise's notes in your active split.
+- **Material 3 Reminder Time Picker:** Replaced the `+1 Hr` / `+15 Min` buttons with a proper Material 3 clock picker dialog for choosing exact workout reminder times.
+- **Exercise Library Management:** Added a full **Manage Library** browser in Profile & Settings with search, Custom filter, direct Form Guide & Editor access, and custom exercise deletion.
+- **Background Exports & Scaling Safeguards:** Moved CSV and JSON exports onto background I/O threads with an exporting indicator, added bounded query limits to Firestore listeners, and disabled Android Auto Backup (`allowBackup="false"`) to avoid stale local state on reinstall.
+- **Schedule & Chart Accuracy:** Logging cardio or mobility on a lifting day no longer marks the strength workout complete, midnight date rollovers refresh automatically on resume, and 1RM trend charts now align touch hit-testing and center single-point labels.
+
 ## [1.3.2] - Workout Reliability, Timers & Split Polish
 
 ### Fixed & Improved

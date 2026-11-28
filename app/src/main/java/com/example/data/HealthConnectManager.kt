@@ -21,6 +21,9 @@ import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -307,10 +310,12 @@ class HealthConnectManager(private val context: Context) {
 
     suspend fun getGrantedPermissions(): Set<String> {
         val client = clientOrNull() ?: return emptySet()
-        return runCatching {
+        return try {
             client.permissionController.getGrantedPermissions()
-        }.getOrElse {
-            Log.w(HC_TAG, "Failed to query granted Health Connect permissions", it)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(HC_TAG, "Failed to query granted Health Connect permissions", e)
             emptySet()
         }
     }
@@ -337,58 +342,63 @@ class HealthConnectManager(private val context: Context) {
             val last48Hours = now.minus(Duration.ofHours(48))
             val last7Days = now.minus(Duration.ofDays(7))
 
-            val sources = linkedSetOf<String>()
-            fun recordSource(pkg: String) {
-                friendlySourceName(context, pkg)?.let { sources.add(it) }
-            }
+            data class SleepReadResult(
+                val totalMin: Int? = null,
+                val deepMin: Int? = null,
+                val remMin: Int? = null,
+                val origins: List<String> = emptyList()
+            )
 
-            // 1. Steps today (aggregated to avoid double-counting across phone & watch)
-            var stepsToday: Long? = null
-            if (READ_STEPS_PERMISSION in granted) {
-                runCatching {
-                    val agg = client.aggregate(
-                        AggregateRequest(
-                            metrics = setOf(StepsRecord.COUNT_TOTAL),
-                            timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+            val snapshot = coroutineScope {
+                val stepsDeferred = async {
+                    if (READ_STEPS_PERMISSION !in granted) return@async null to emptyList<String>()
+                    try {
+                        val agg = client.aggregate(
+                            AggregateRequest(
+                                metrics = setOf(StepsRecord.COUNT_TOTAL),
+                                timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+                            )
                         )
-                    )
-                    stepsToday = agg[StepsRecord.COUNT_TOTAL] ?: 0L
-                    agg.dataOrigins.forEach { origin -> recordSource(origin.packageName) }
-                }.onFailure { Log.w(HC_TAG, "Steps read failed", it) }
-            }
+                        (agg[StepsRecord.COUNT_TOTAL] ?: 0L) to agg.dataOrigins.map { it.packageName }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "Steps read failed", e)
+                        null to emptyList<String>()
+                    }
+                }
 
-            // 2. Active calories today (aggregated)
-            var activeCaloriesKcal: Int? = null
-            if (READ_ACTIVE_CALORIES_PERMISSION in granted) {
-                runCatching {
-                    val agg = client.aggregate(
-                        AggregateRequest(
-                            metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
-                            timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+                val caloriesDeferred = async {
+                    if (READ_ACTIVE_CALORIES_PERMISSION !in granted) return@async null to emptyList<String>()
+                    try {
+                        val agg = client.aggregate(
+                            AggregateRequest(
+                                metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+                                timeRangeFilter = TimeRangeFilter.between(startOfToday, now)
+                            )
                         )
-                    )
-                    activeCaloriesKcal = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]
-                        ?.inKilocalories
-                        ?.roundToInt()
-                    agg.dataOrigins.forEach { origin -> recordSource(origin.packageName) }
-                }.onFailure { Log.w(HC_TAG, "Active calories read failed", it) }
-            }
+                        agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories?.roundToInt() to
+                            agg.dataOrigins.map { it.packageName }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "Active calories read failed", e)
+                        null to emptyList<String>()
+                    }
+                }
 
-            // 3. Most recent sleep session in last 36 hours (including Deep & REM stages if provided)
-            var sleepMinutes: Int? = null
-            var sleepDeepMinutes: Int? = null
-            var sleepRemMinutes: Int? = null
-            if (READ_SLEEP_PERMISSION in granted) {
-                runCatching {
-                    val response = client.readRecords(
-                        ReadRecordsRequest(
-                            recordType = SleepSessionRecord::class,
-                            timeRangeFilter = TimeRangeFilter.between(last36Hours, now)
+                val sleepDeferred = async {
+                    if (READ_SLEEP_PERMISSION !in granted) return@async SleepReadResult()
+                    try {
+                        val response = client.readRecords(
+                            ReadRecordsRequest(
+                                recordType = SleepSessionRecord::class,
+                                timeRangeFilter = TimeRangeFilter.between(last36Hours, now)
+                            )
                         )
-                    )
-                    val latestSleep = response.records.maxByOrNull { it.endTime }
-                    if (latestSleep != null) {
-                        recordSource(latestSleep.metadata.dataOrigin.packageName)
+                        val latestSleep = response.records.maxByOrNull { it.endTime }
+                            ?: return@async SleepReadResult()
+                        val origins = listOf(latestSleep.metadata.dataOrigin.packageName)
                         val stages = latestSleep.stages
                         if (stages.isNotEmpty()) {
                             var awakeSec = 0L
@@ -410,113 +420,160 @@ class HealthConnectManager(private val context: Context) {
                                 .seconds
                                 .coerceAtLeast(0L)
                             val asleepSec = (totalSec - awakeSec).takeIf { it > 0L } ?: totalSec
-                            sleepMinutes = (asleepSec / 60L).toInt()
-                            if (deepSec > 0L) sleepDeepMinutes = (deepSec / 60L).toInt()
-                            if (remSec > 0L) sleepRemMinutes = (remSec / 60L).toInt()
+                            SleepReadResult(
+                                totalMin = (asleepSec / 60L).toInt(),
+                                deepMin = if (deepSec > 0L) (deepSec / 60L).toInt() else null,
+                                remMin = if (remSec > 0L) (remSec / 60L).toInt() else null,
+                                origins = origins
+                            )
                         } else {
-                            sleepMinutes = Duration.between(latestSleep.startTime, latestSleep.endTime)
-                                .toMinutes()
-                                .toInt()
-                                .coerceAtLeast(0)
+                            SleepReadResult(
+                                totalMin = Duration.between(latestSleep.startTime, latestSleep.endTime)
+                                    .toMinutes()
+                                    .toInt()
+                                    .coerceAtLeast(0),
+                                origins = origins
+                            )
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "Sleep read failed", e)
+                        SleepReadResult()
                     }
-                }.onFailure { Log.w(HC_TAG, "Sleep read failed", it) }
-            }
+                }
 
-            // 4. Most recent HRV (RMSSD in ms) in last 48 hours
-            var hrvMs: Double? = null
-            if (READ_HRV_PERMISSION in granted) {
-                runCatching {
-                    val response = client.readRecords(
-                        ReadRecordsRequest(
-                            recordType = HeartRateVariabilityRmssdRecord::class,
-                            timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                val hrvDeferred = async {
+                    if (READ_HRV_PERMISSION !in granted) return@async null to emptyList<String>()
+                    try {
+                        val response = client.readRecords(
+                            ReadRecordsRequest(
+                                recordType = HeartRateVariabilityRmssdRecord::class,
+                                timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                            )
                         )
-                    )
-                    val latestHrv = response.records.maxByOrNull { it.time }
-                    if (latestHrv != null) {
-                        hrvMs = latestHrv.heartRateVariabilityMillis
-                        recordSource(latestHrv.metadata.dataOrigin.packageName)
+                        val latestHrv = response.records.maxByOrNull { it.time }
+                        if (latestHrv != null) {
+                            latestHrv.heartRateVariabilityMillis to listOf(latestHrv.metadata.dataOrigin.packageName)
+                        } else {
+                            null to emptyList<String>()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "HRV read failed", e)
+                        null to emptyList<String>()
                     }
-                }.onFailure { Log.w(HC_TAG, "HRV read failed", it) }
-            }
+                }
 
-            // 5. Most recent Resting Heart Rate (bpm) in last 48 hours
-            var restingHrBpm: Long? = null
-            if (READ_RHR_PERMISSION in granted) {
-                runCatching {
-                    val response = client.readRecords(
-                        ReadRecordsRequest(
-                            recordType = RestingHeartRateRecord::class,
-                            timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                val rhrDeferred = async {
+                    if (READ_RHR_PERMISSION !in granted) return@async null to emptyList<String>()
+                    try {
+                        val response = client.readRecords(
+                            ReadRecordsRequest(
+                                recordType = RestingHeartRateRecord::class,
+                                timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                            )
                         )
-                    )
-                    val latestRhr = response.records.maxByOrNull { it.time }
-                    if (latestRhr != null) {
-                        restingHrBpm = latestRhr.beatsPerMinute
-                        recordSource(latestRhr.metadata.dataOrigin.packageName)
+                        val latestRhr = response.records.maxByOrNull { it.time }
+                        if (latestRhr != null) {
+                            latestRhr.beatsPerMinute to listOf(latestRhr.metadata.dataOrigin.packageName)
+                        } else {
+                            null to emptyList<String>()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "Resting HR read failed", e)
+                        null to emptyList<String>()
                     }
-                }.onFailure { Log.w(HC_TAG, "Resting HR read failed", it) }
-            }
+                }
 
-            // 6. Most recent Blood Oxygen (SpO2 %) in last 48 hours (exported by WHOOP & watches)
-            var bloodOxygenPercent: Double? = null
-            if (READ_SPO2_PERMISSION in granted) {
-                runCatching {
-                    val response = client.readRecords(
-                        ReadRecordsRequest(
-                            recordType = OxygenSaturationRecord::class,
-                            timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                val spo2Deferred = async {
+                    if (READ_SPO2_PERMISSION !in granted) return@async null to emptyList<String>()
+                    try {
+                        val response = client.readRecords(
+                            ReadRecordsRequest(
+                                recordType = OxygenSaturationRecord::class,
+                                timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                            )
                         )
-                    )
-                    val latestSpo2 = response.records.maxByOrNull { it.time }
-                    if (latestSpo2 != null) {
-                        bloodOxygenPercent = latestSpo2.percentage.value
-                        recordSource(latestSpo2.metadata.dataOrigin.packageName)
+                        val latestSpo2 = response.records.maxByOrNull { it.time }
+                        if (latestSpo2 != null) {
+                            latestSpo2.percentage.value to listOf(latestSpo2.metadata.dataOrigin.packageName)
+                        } else {
+                            null to emptyList<String>()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "SpO2 read failed", e)
+                        null to emptyList<String>()
                     }
-                }.onFailure { Log.w(HC_TAG, "SpO2 read failed", it) }
-            }
+                }
 
-            // 7. Most recent Respiratory Rate (breaths/min) in last 48 hours (exported by WHOOP & watches)
-            var respiratoryRateRpm: Double? = null
-            if (READ_RESPIRATORY_RATE_PERMISSION in granted) {
-                runCatching {
-                    val response = client.readRecords(
-                        ReadRecordsRequest(
-                            recordType = RespiratoryRateRecord::class,
-                            timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                val respDeferred = async {
+                    if (READ_RESPIRATORY_RATE_PERMISSION !in granted) return@async null to emptyList<String>()
+                    try {
+                        val response = client.readRecords(
+                            ReadRecordsRequest(
+                                recordType = RespiratoryRateRecord::class,
+                                timeRangeFilter = TimeRangeFilter.between(last48Hours, now)
+                            )
                         )
-                    )
-                    val latestResp = response.records.maxByOrNull { it.time }
-                    if (latestResp != null) {
-                        respiratoryRateRpm = latestResp.rate
-                        recordSource(latestResp.metadata.dataOrigin.packageName)
+                        val latestResp = response.records.maxByOrNull { it.time }
+                        if (latestResp != null) {
+                            latestResp.rate to listOf(latestResp.metadata.dataOrigin.packageName)
+                        } else {
+                            null to emptyList<String>()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "Respiratory rate read failed", e)
+                        null to emptyList<String>()
                     }
-                }.onFailure { Log.w(HC_TAG, "Respiratory rate read failed", it) }
-            }
+                }
 
-            // 8. Workouts synced from Health Connect in last 7 days
-            var externalWorkoutsCount: Int? = null
-            if (READ_EXERCISE_PERMISSION in granted) {
-                runCatching {
-                    val response = client.readRecords(
-                        ReadRecordsRequest(
-                            recordType = ExerciseSessionRecord::class,
-                            timeRangeFilter = TimeRangeFilter.between(last7Days, now)
+                val exercisesDeferred = async {
+                    if (READ_EXERCISE_PERMISSION !in granted) return@async null to emptyList<String>()
+                    try {
+                        val response = client.readRecords(
+                            ReadRecordsRequest(
+                                recordType = ExerciseSessionRecord::class,
+                                timeRangeFilter = TimeRangeFilter.between(last7Days, now)
+                            )
                         )
-                    )
-                    externalWorkoutsCount = response.records.size
-                    response.records.forEach { rec -> recordSource(rec.metadata.dataOrigin.packageName) }
-                }.onFailure { Log.w(HC_TAG, "Exercise sessions read failed", it) }
-            }
+                        response.records.size to response.records.map { it.metadata.dataOrigin.packageName }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(HC_TAG, "Exercise sessions read failed", e)
+                        null to emptyList<String>()
+                    }
+                }
 
-            Result.success(
+                val (stepsToday, stepsOrigins) = stepsDeferred.await()
+                val (activeCaloriesKcal, caloriesOrigins) = caloriesDeferred.await()
+                val sleepResult = sleepDeferred.await()
+                val (hrvMs, hrvOrigins) = hrvDeferred.await()
+                val (restingHrBpm, rhrOrigins) = rhrDeferred.await()
+                val (bloodOxygenPercent, spo2Origins) = spo2Deferred.await()
+                val (respiratoryRateRpm, respOrigins) = respDeferred.await()
+                val (externalWorkoutsCount, exerciseOrigins) = exercisesDeferred.await()
+
+                val sources = linkedSetOf<String>()
+                (stepsOrigins + caloriesOrigins + sleepResult.origins + hrvOrigins +
+                    rhrOrigins + spo2Origins + respOrigins + exerciseOrigins).forEach { pkg ->
+                    friendlySourceName(context, pkg)?.let { sources.add(it) }
+                }
+
                 HealthMetricsSnapshot(
                     stepsToday = stepsToday,
                     activeCaloriesTodayKcal = activeCaloriesKcal,
-                    sleepDurationMinutes = sleepMinutes,
-                    sleepDeepMinutes = sleepDeepMinutes,
-                    sleepRemMinutes = sleepRemMinutes,
+                    sleepDurationMinutes = sleepResult.totalMin,
+                    sleepDeepMinutes = sleepResult.deepMin,
+                    sleepRemMinutes = sleepResult.remMin,
                     hrvRmssdMs = hrvMs,
                     restingHeartRateBpm = restingHrBpm,
                     bloodOxygenPercent = bloodOxygenPercent,
@@ -524,7 +581,11 @@ class HealthConnectManager(private val context: Context) {
                     externalWorkoutsLast7Days = externalWorkoutsCount,
                     sourceApps = sources.toList()
                 )
-            )
+            }
+
+            Result.success(snapshot)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(HC_TAG, "Failed reading Health Connect metrics", e)
             Result.failure(e)
@@ -600,6 +661,8 @@ class HealthConnectManager(private val context: Context) {
             )
             client.insertRecords(listOf(record))
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(HC_TAG, "Failed writing workout session to Health Connect", e)
             Result.failure(e)

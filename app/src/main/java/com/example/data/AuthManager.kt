@@ -18,10 +18,12 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -123,15 +125,18 @@ fun signOutUser(
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
-    scope.launch {
+    // Sign out of Firebase and transition the UI immediately so Google Play Services
+    // credential IPC never stalls sign-out on a blank loading screen.
+    Firebase.auth.signOut()
+    onSignOutComplete()
+    scope.launch(Dispatchers.IO) {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                withTimeoutOrNull(2_500L) {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                }
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
-            } finally {
-                Firebase.auth.signOut()
-                onSignOutComplete()
             }
         }
     }

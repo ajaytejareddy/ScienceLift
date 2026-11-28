@@ -294,7 +294,16 @@ class TrainingViewModel(
         viewModelScope.launch { prefs.setHealthConnectAutoWriteWorkouts(enabled) }
     }
 
+    private var lastHealthConnectAutoSyncMs: Long = 0L
+    private val healthConnectAutoSyncCooldownMs = 45_000L
+
     fun refreshHealthConnect(showFeedback: Boolean = false) {
+        val nowMs = System.currentTimeMillis()
+        if (!showFeedback) {
+            if (_healthConnectState.value.isSyncing) return
+            if (nowMs - lastHealthConnectAutoSyncMs < healthConnectAutoSyncCooldownMs) return
+        }
+        lastHealthConnectAutoSyncMs = nowMs
         viewModelScope.launch {
             val availability = healthConnect.getAvailability()
             if (availability != HealthConnectAvailability.AVAILABLE) {
@@ -1275,19 +1284,73 @@ class TrainingViewModel(
     }
 
     fun applyAiRecommendation(review: AiProgressReview, recIndex: Int) {
-        val updated = review.recommendations.mapIndexed { idx, rec ->
-            if (idx == recIndex) rec.copy(applied = true) else rec
+        val rec = review.recommendations.getOrNull(recIndex) ?: return
+        val updated = review.recommendations.mapIndexed { idx, item ->
+            if (idx == recIndex) item.copy(applied = true) else item
         }
+
+        // Also propagate the AI prescription note into any matching exercise in the active split
+        val currentProg = activeProgram.value
+        var matchedExerciseName: String? = null
+        val updatedProgram: WorkoutProgram? = if (currentProg != null && rec.exerciseName.isNotBlank()) {
+            val targetLower = rec.exerciseName.trim().lowercase()
+            val noteTag = "AI Coach (${rec.actionType.replace('_', ' ')}): ${rec.suggestedChange}"
+            val newDays = currentProg.days.map { day ->
+                if (day.restDay) {
+                    day
+                } else {
+                    val newExercises = day.exercises.map { ex ->
+                        val exLower = ex.name.trim().lowercase()
+                        val matches = exLower == targetLower ||
+                            exLower.contains(targetLower) ||
+                            targetLower.contains(exLower)
+                        if (matches) {
+                            matchedExerciseName = ex.name
+                            val mergedNotes = when {
+                                ex.notes.contains(rec.suggestedChange, ignoreCase = true) -> ex.notes
+                                ex.notes.isBlank() -> noteTag
+                                else -> "${ex.notes} • $noteTag"
+                            }
+                            ex.copy(notes = mergedNotes)
+                        } else {
+                            ex
+                        }
+                    }
+                    day.copy(exercises = newExercises)
+                }
+            }
+            if (matchedExerciseName != null) currentProg.copy(days = newDays) else null
+        } else {
+            null
+        }
+
         if (isDemoMode) {
             _demoAiReviews.update { list ->
                 list.map { if (it.id == review.id) it.copy(recommendations = updated) else it }
             }
-            _statusMessage.value = "Applied training adjustment!"
+            if (updatedProgram != null) {
+                _demoPrograms.update { list ->
+                    list.map { if (it.id == updatedProgram.id) updatedProgram else it }
+                }
+            }
+            _statusMessage.value = if (matchedExerciseName != null) {
+                "Added AI note to $matchedExerciseName in your active split!"
+            } else {
+                "Marked training adjustment as applied!"
+            }
             return
         }
         viewModelScope.launch {
             val res = repo!!.markRecommendationApplied(review.id, updated)
-            _statusMessage.value = if (res.isSuccess) "Applied training adjustment!" else "Could not update recommendation"
+            var programUpdated = false
+            if (res.isSuccess && updatedProgram != null) {
+                programUpdated = repo.saveProgram(updatedProgram, isNew = false).isSuccess
+            }
+            _statusMessage.value = when {
+                res.isFailure -> "Could not update recommendation"
+                programUpdated && matchedExerciseName != null -> "Added AI note to $matchedExerciseName in your active split!"
+                else -> "Marked training adjustment as applied!"
+            }
         }
     }
 
@@ -1295,6 +1358,7 @@ class TrainingViewModel(
         val clean = question.trim()
         if (clean.isEmpty()) return
         if (coachStreamJob?.isActive == true) return
+        val previousTurns = _coachHistory.value
         _coachHistory.update { it + (true to clean) }
         coachStreamJob = viewModelScope.launch {
             _coachChatState.value = AiStreamState.Loading
@@ -1310,7 +1374,8 @@ class TrainingViewModel(
                     question = clean,
                     goal = goal,
                     activeProgramName = activeProgram.value?.name ?: "5-Day ULPPL",
-                    recentSummary = summary
+                    recentSummary = summary,
+                    priorHistory = previousTurns
                 ).collect { partial ->
                     finalReply = partial
                     _coachChatState.value = AiStreamState.Streaming(partial)

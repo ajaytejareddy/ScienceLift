@@ -86,11 +86,12 @@ fun DashboardScreen(
     onStartWorkoutDay: (DayTemplate) -> Unit,
     onOpenScheduleTab: () -> Unit,
     onOpenProgressTab: () -> Unit,
-    onOpenAiCoach: () -> Unit
+    onOpenAiCoach: () -> Unit,
+    resumeTick: Int = 0
 ) {
     val ext = LocalScienceLiftColors.current
-    val todayKey = todayDayKey()
-    val thisWeekKey = currentWeekKey()
+    val todayKey = remember(resumeTick) { todayDayKey() }
+    val thisWeekKey = remember(resumeTick) { currentWeekKey() }
     val completedDayKeysThisWeek = remember(workouts, thisWeekKey) {
         workouts
             .filter { it.weekKey == thisWeekKey && it.activityType == ActivityType.STRENGTH.name }

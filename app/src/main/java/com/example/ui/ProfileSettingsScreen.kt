@@ -15,40 +15,55 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ExerciseDefinition
 import com.example.data.ExportService
@@ -63,7 +78,12 @@ import com.example.data.WorkoutSession
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricSmall
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSettingsScreen(
     profile: UserProfile?,
@@ -87,11 +107,14 @@ fun ProfileSettingsScreen(
     onUpdateUnit: (UnitSystem) -> Unit,
     onUpdateReminders: (Boolean, Int, Int, List<String>) -> Unit,
     onSaveCustomExercise: (ExerciseDefinition) -> Unit,
+    onDeleteExercise: (String) -> Unit = {},
+    onOpenExerciseGuide: (String, String) -> Unit = { _, _ -> },
     onFeedback: (String) -> Unit,
     onSignOut: () -> Unit,
     isDemoMode: Boolean = false
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ext = LocalScienceLiftColors.current
     val unitSystem = UnitSystem.safeValueOf(profile?.unitSystem)
     val currentGoal = FitnessGoal.safeValueOf(profile?.goal)
@@ -102,7 +125,10 @@ fun ProfileSettingsScreen(
     var reminderDays by remember(profile) {
         mutableStateOf(profile?.reminderDays?.toSet() ?: setOf("MON", "TUE", "THU", "FRI", "SAT"))
     }
+    var showTimePickerDialog by remember { mutableStateOf(false) }
+    var showManageLibraryDialog by remember { mutableStateOf(false) }
     var showCreateExerciseDialog by remember { mutableStateOf(false) }
+    var isExporting by remember { mutableStateOf(false) }
 
     // Runtime Notification Permission Launcher (API 33+)
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -117,14 +143,23 @@ fun ProfileSettingsScreen(
         }
     }
 
-    // Zero-Permission SAF Document Creators for CSV & JSON
+    // Zero-Permission SAF Document Creators for CSV & JSON (disk I/O runs on Dispatchers.IO)
     val saveCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
         if (uri != null) {
-            val csv = ExportService.buildCsv(workouts, unitSystem)
-            val res = ExportService.writeToUri(context, uri, csv)
-            onFeedback(if (res.isSuccess) "Saved CSV workout export!" else "Failed to save CSV")
+            scope.launch {
+                isExporting = true
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        val csv = ExportService.buildCsv(workouts, unitSystem)
+                        ExportService.writeToUri(context, uri, csv)
+                    }
+                    onFeedback(if (res.isSuccess) "Saved CSV workout export!" else "Failed to save CSV")
+                } finally {
+                    isExporting = false
+                }
+            }
         }
     }
 
@@ -132,9 +167,18 @@ fun ProfileSettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            val json = ExportService.buildJson(profile, programs, workouts, unitSystem)
-            val res = ExportService.writeToUri(context, uri, json)
-            onFeedback(if (res.isSuccess) "Saved JSON health backup!" else "Failed to save JSON")
+            scope.launch {
+                isExporting = true
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        val json = ExportService.buildJson(profile, programs, workouts, unitSystem)
+                        ExportService.writeToUri(context, uri, json)
+                    }
+                    onFeedback(if (res.isSuccess) "Saved JSON health backup!" else "Failed to save JSON")
+                } finally {
+                    isExporting = false
+                }
+            }
         }
     }
 
@@ -173,7 +217,7 @@ fun ProfileSettingsScreen(
                 }
             }
 
-            // 1. Appearance & Units (Dark Mode Support!)
+            // 1. Appearance & Units
             item {
                 SettingsSectionCard(title = "Appearance & Units", icon = Icons.Default.Palette) {
                     Text("Theme Mode", style = MaterialTheme.typography.labelMedium)
@@ -222,7 +266,11 @@ fun ProfileSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Daily Workout Reminders", style = MaterialTheme.typography.titleSmall)
-                            Text("Notify at ${String.format("%02d:%02d", reminderHour, reminderMinute)}", style = MonoMetricSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Notify at ${formatReminderTime(reminderHour, reminderMinute)}",
+                                style = MonoMetricSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                         Switch(
                             checked = reminderEnabled,
@@ -238,24 +286,15 @@ fun ProfileSettingsScreen(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedButton(
+                        onClick = { showTimePickerDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pick_reminder_time_button")
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                reminderHour = (reminderHour + 1) % 24
-                                onUpdateReminders(reminderEnabled, reminderHour, reminderMinute, reminderDays.toList())
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("+1 Hr (${String.format("%02d:%02d", reminderHour, reminderMinute)})") }
-                        OutlinedButton(
-                            onClick = {
-                                reminderMinute = (reminderMinute + 15) % 60
-                                onUpdateReminders(reminderEnabled, reminderHour, reminderMinute, reminderDays.toList())
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("+15 Min") }
+                        Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Reminder Time: ${formatReminderTime(reminderHour, reminderMinute)}")
                     }
 
                     Row(
@@ -325,7 +364,7 @@ fun ProfileSettingsScreen(
                 }
             }
 
-            // 3. Health Connect & Wearables Sync (WHOOP, Pixel Watch, Galaxy Watch)
+            // 3. Health Connect & Wearables Sync
             item {
                 ProfileHealthConnectCard(
                     state = healthConnectState,
@@ -338,7 +377,7 @@ fun ProfileSettingsScreen(
                 )
             }
 
-            // 4. External Health Data Export (CSV & JSON)
+            // 4. External Health Data Export (CSV & JSON on background I/O)
             item {
                 SettingsSectionCard(title = "Health Data Export & Backup", icon = Icons.Default.Download) {
                     Text(
@@ -346,12 +385,22 @@ fun ProfileSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (isExporting) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("Preparing export...", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = { saveCsvLauncher.launch("sciencelift_workouts.csv") },
+                            enabled = !isExporting,
                             modifier = Modifier.weight(1f).testTag("save_csv_button")
                         ) {
                             Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
@@ -360,10 +409,25 @@ fun ProfileSettingsScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                val csv = ExportService.buildCsv(workouts, unitSystem)
-                                val res = ExportService.shareFile(context, "sciencelift_workouts.csv", "text/csv", csv)
-                                if (res.isFailure) onFeedback("Could not open share sheet")
+                                scope.launch {
+                                    isExporting = true
+                                    try {
+                                        val intentRes = withContext(Dispatchers.IO) {
+                                            val csv = ExportService.buildCsv(workouts, unitSystem)
+                                            ExportService.prepareShareIntent(context, "sciencelift_workouts.csv", "text/csv", csv)
+                                        }
+                                        intentRes.onSuccess { chooser ->
+                                            runCatching { context.startActivity(chooser) }
+                                                .onFailure { onFeedback("Could not open share sheet") }
+                                        }.onFailure {
+                                            onFeedback("Could not prepare CSV export")
+                                        }
+                                    } finally {
+                                        isExporting = false
+                                    }
+                                }
                             },
+                            enabled = !isExporting,
                             modifier = Modifier.weight(1f).testTag("share_csv_button")
                         ) {
                             Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
@@ -377,6 +441,7 @@ fun ProfileSettingsScreen(
                     ) {
                         Button(
                             onClick = { saveJsonLauncher.launch("sciencelift_backup.json") },
+                            enabled = !isExporting,
                             modifier = Modifier.weight(1f).testTag("save_json_button")
                         ) {
                             Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
@@ -385,10 +450,25 @@ fun ProfileSettingsScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                val json = ExportService.buildJson(profile, programs, workouts, unitSystem)
-                                val res = ExportService.shareFile(context, "sciencelift_backup.json", "application/json", json)
-                                if (res.isFailure) onFeedback("Could not open share sheet")
+                                scope.launch {
+                                    isExporting = true
+                                    try {
+                                        val intentRes = withContext(Dispatchers.IO) {
+                                            val json = ExportService.buildJson(profile, programs, workouts, unitSystem)
+                                            ExportService.prepareShareIntent(context, "sciencelift_backup.json", "application/json", json)
+                                        }
+                                        intentRes.onSuccess { chooser ->
+                                            runCatching { context.startActivity(chooser) }
+                                                .onFailure { onFeedback("Could not open share sheet") }
+                                        }.onFailure {
+                                            onFeedback("Could not prepare JSON export")
+                                        }
+                                    } finally {
+                                        isExporting = false
+                                    }
+                                }
                             },
+                            enabled = !isExporting,
                             modifier = Modifier.weight(1f).testTag("share_json_button")
                         ) {
                             Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
@@ -399,26 +479,48 @@ fun ProfileSettingsScreen(
                 }
             }
 
-            // 4. Configurable Exercise Library
+            // 5. Configurable Exercise Library Management
             item {
+                val customCount = exercises.count { it.custom }
                 SettingsSectionCard(title = "Exercise Library (${exercises.size})", icon = Icons.Default.FitnessCenter) {
                     Text(
-                        "Create custom exercises tailored to your gym equipment and biomechanical preferences.",
+                        if (customCount > 0) {
+                            "Browse form cues, edit exercises, or manage your $customCount custom exercise${if (customCount == 1) "" else "s"}."
+                        } else {
+                            "Browse exercise form guides or create custom movements tailored to your gym equipment."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedButton(
-                        onClick = { showCreateExerciseDialog = true },
-                        modifier = Modifier.fillMaxWidth().testTag("create_custom_exercise_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Create Custom Exercise")
+                        OutlinedButton(
+                            onClick = { showManageLibraryDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("manage_exercise_library_button")
+                        ) {
+                            Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Manage Library")
+                        }
+                        Button(
+                            onClick = { showCreateExerciseDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("create_custom_exercise_button")
+                        ) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Create New")
+                        }
                     }
                 }
             }
 
-            // 5. Sign Out
+            // 6. Sign Out
             item {
                 Button(
                     onClick = onSignOut,
@@ -445,15 +547,246 @@ fun ProfileSettingsScreen(
         }
     }
 
+    if (showTimePickerDialog) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = reminderHour,
+            initialMinute = reminderMinute,
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePickerDialog = false },
+            title = { Text("Select Reminder Time") },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TimePicker(state = timePickerState)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        reminderHour = timePickerState.hour
+                        reminderMinute = timePickerState.minute
+                        onUpdateReminders(reminderEnabled, reminderHour, reminderMinute, reminderDays.toList())
+                        showTimePickerDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_reminder_time_button")
+                ) {
+                    Text("Set Time")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePickerDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showManageLibraryDialog) {
+        ManageExerciseLibraryDialog(
+            exercises = exercises,
+            onOpenGuide = { ex ->
+                showManageLibraryDialog = false
+                onOpenExerciseGuide(ex.id, ex.name)
+            },
+            onDeleteExercise = onDeleteExercise,
+            onCreateNew = {
+                showManageLibraryDialog = false
+                showCreateExerciseDialog = true
+            },
+            onDismiss = { showManageLibraryDialog = false }
+        )
+    }
+
     if (showCreateExerciseDialog) {
         AddExercisePickerDialog(
             library = exercises,
-            onPick = { showCreateExerciseDialog = false },
+            onPick = { picked ->
+                showCreateExerciseDialog = false
+                onOpenExerciseGuide(picked.id, picked.name)
+            },
             onCreateAndPick = { def ->
                 onSaveCustomExercise(def)
                 showCreateExerciseDialog = false
             },
             onDismiss = { showCreateExerciseDialog = false }
+        )
+    }
+}
+
+private fun formatReminderTime(hour: Int, minute: Int): String {
+    val safeHour = hour.coerceIn(0, 23)
+    val safeMinute = minute.coerceIn(0, 59)
+    val amPm = if (safeHour >= 12) "PM" else "AM"
+    val hour12 = when {
+        safeHour == 0 -> 12
+        safeHour > 12 -> safeHour - 12
+        else -> safeHour
+    }
+    return String.format(Locale.US, "%d:%02d %s", hour12, safeMinute, amPm)
+}
+
+@Composable
+private fun ManageExerciseLibraryDialog(
+    exercises: List<ExerciseDefinition>,
+    onOpenGuide: (ExerciseDefinition) -> Unit,
+    onDeleteExercise: (String) -> Unit,
+    onCreateNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var onlyCustom by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<ExerciseDefinition?>(null) }
+
+    val filtered = remember(exercises, query, onlyCustom) {
+        exercises.filter { ex ->
+            (!onlyCustom || ex.custom) &&
+                (query.isBlank() ||
+                    ex.name.contains(query, ignoreCase = true) ||
+                    ex.primaryMuscle.contains(query, ignoreCase = true) ||
+                    ex.equipment.contains(query, ignoreCase = true))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Exercise Library")
+                TextButton(onClick = onCreateNew) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("New")
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search name, muscle, equipment...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !onlyCustom,
+                        onClick = { onlyCustom = false },
+                        label = { Text("All (${exercises.size})") }
+                    )
+                    FilterChip(
+                        selected = onlyCustom,
+                        onClick = { onlyCustom = true },
+                        label = { Text("Custom (${exercises.count { it.custom }})") }
+                    )
+                }
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = if (onlyCustom) "No custom exercises yet. Tap New to create one." else "No exercises match \"$query\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { ex ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenGuide(ex) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ex.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${ex.primaryMuscle} • ${ex.equipment}" + if (ex.custom) " • Custom" else "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (ex.custom) {
+                                        IconButton(
+                                            onClick = { pendingDelete = ex },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete ${ex.name}",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done")
+            }
+        }
+    )
+
+    pendingDelete?.let { ex ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete Exercise?") },
+            text = {
+                Text("Remove \"${ex.name}\" from your custom exercise library? Existing logged workouts will remain intact.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteExercise(ex.id)
+                        pendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }

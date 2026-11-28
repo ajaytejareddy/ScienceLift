@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,12 +96,13 @@ fun WorkoutScheduleScreen(
     onCreateCustomProgram: (String, FitnessGoal, List<DayTemplate>) -> Unit,
     onDeleteCustomProgram: (String) -> Unit = {},
     onLogRestActivity: (String, String, ActivityType, Int, String) -> Unit,
-    onOpenAiCoach: () -> Unit
+    onOpenAiCoach: () -> Unit,
+    resumeTick: Int = 0
 ) {
     val ext = LocalScienceLiftColors.current
-    val today = todayDayKey()
-    val weekKey = currentWeekKey()
-    val todayFormatted = remember(today) {
+    val today = remember(resumeTick) { todayDayKey() }
+    val weekKey = remember(resumeTick) { currentWeekKey() }
+    val todayFormatted = remember(today, resumeTick) {
         SimpleDateFormat("MMM d", Locale.US).format(Date()).uppercase(Locale.US)
     }
 
@@ -287,7 +288,7 @@ fun WorkoutScheduleScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.TrendingUp,
+                                    imageVector = Icons.AutoMirrored.Filled.TrendingUp,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(24.dp)
@@ -350,7 +351,11 @@ fun WorkoutScheduleScreen(
             val days = activeProgram?.days.orEmpty()
             items(days, key = { it.dayKey }) { day ->
                 val daySessions = thisWeekWorkouts.filter { it.dayKey == day.dayKey }
-                val isCompleted = daySessions.isNotEmpty()
+                val isCompleted = if (day.restDay) {
+                    daySessions.isNotEmpty()
+                } else {
+                    daySessions.any { it.activityType == ActivityType.STRENGTH.name }
+                }
                 val isToday = day.dayKey == today
 
                 ScheduleDayRow(
@@ -358,7 +363,7 @@ fun WorkoutScheduleScreen(
                     isToday = isToday,
                     todayDateLabel = todayFormatted,
                     isCompleted = isCompleted,
-                    extraCount = (daySessions.size - 1).coerceAtLeast(0),
+                    extraCount = (daySessions.size - if (isCompleted) 1 else 0).coerceAtLeast(0),
                     onClickDay = {
                         if (day.restDay) {
                             restActivityDayKey = day.dayKey

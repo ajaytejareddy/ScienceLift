@@ -159,7 +159,7 @@ object ExportService {
         } ?: error("Unable to open destination file.")
     }
 
-    fun shareFile(context: Context, fileName: String, mimeType: String, content: String): Result<Unit> = runCatching {
+    fun prepareShareIntent(context: Context, fileName: String, mimeType: String, content: String): Result<Intent> = runCatching {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, fileName)
         file.writeText(content, Charsets.UTF_8)
@@ -170,8 +170,13 @@ object ExportService {
             putExtra(Intent.EXTRA_SUBJECT, "ScienceLift Workout Health Export")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Export ScienceLift Data"))
+        Intent.createChooser(intent, "Export ScienceLift Data")
     }
+
+    fun shareFile(context: Context, fileName: String, mimeType: String, content: String): Result<Unit> =
+        prepareShareIntent(context, fileName, mimeType, content).mapCatching { chooser ->
+            context.startActivity(chooser)
+        }
 
     fun shareTextSummary(context: Context, title: String, text: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {

@@ -147,7 +147,7 @@ fun StrengthLineChart(
                         if (points.size == 1) {
                             selectedIdx = 0
                         } else {
-                            val padX = 20.dp.toPx()
+                            val padX = 16.dp.toPx()
                             val usableW = (size.width - padX * 2).coerceAtLeast(1f)
                             val step = usableW / (points.size - 1)
                             val closest = points.indices.minByOrNull { idx ->
@@ -228,27 +228,37 @@ fun StrengthLineChart(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = points.first().first,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (points.size > 2) {
+        if (points.size == 1) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = points[points.size / 2].first,
+                    text = points.first().first,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Text(
-                text = points.last().first,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = points.first().first,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (points.size > 2) {
+                    Text(
+                        text = points[points.size / 2].first,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = points.last().first,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
