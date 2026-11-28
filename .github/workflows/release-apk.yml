@@ -147,7 +147,7 @@ jobs:
       - name: Build installable APK
         if: steps.version.outputs.should_release == 'true'
         run: |
-          gradle :app:assembleDebug --no-daemon
+          gradle :app:assembleDebug --no-daemon --no-build-cache
 
       - name: Package APK and source code zip
         if: steps.version.outputs.should_release == 'true'
