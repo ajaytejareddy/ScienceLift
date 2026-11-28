@@ -763,6 +763,16 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         "restSeconds" to ex.restSeconds,
         "notes" to ex.notes.take(300),
         "hitPr" to ex.hitPr,
+        "warmupSets" to ex.warmupSets.take(15).map { s ->
+            mapOf(
+                "setNumber" to s.setNumber,
+                "weightLbs" to s.weightLbs,
+                "reps" to s.reps,
+                "effortLevel" to EffortLevel.safeValueOf(s.effortLevel).name,
+                "completed" to s.completed,
+                "hitPr" to false
+            )
+        },
         "sets" to ex.sets.map { s ->
             mapOf(
                 "setNumber" to s.setNumber,

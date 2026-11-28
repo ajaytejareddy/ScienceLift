@@ -508,6 +508,32 @@ fun ExerciseFormGuideScreen(
                                         }
                                     }
                                 }
+                                if (loggedEx.warmupSets.isNotEmpty()) {
+                                    loggedEx.warmupSets.forEach { wSet ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "W${wSet.setNumber}: ${unitSystem.formatWeight(wSet.weightLbs)} ${unitSystem.suffix} × ${wSet.reps}",
+                                                style = MonoMetricSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Surface(
+                                                color = ext.effortModerate.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Warm-up",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ext.effortModerate,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 loggedEx.sets.forEach { set ->
                                     val eff = EffortLevel.safeValueOf(set.effortLevel)
                                     val effLabel = when (eff) {

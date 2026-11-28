@@ -99,6 +99,12 @@ fun ActiveWorkoutScreen(
     onCompleteSetWithEffort: (Int, Int, EffortLevel) -> Unit,
     onUncheckSet: (Int, Int) -> Unit,
     onAddSet: (Int) -> Unit,
+    onToggleWarmupExpand: (Int) -> Unit,
+    onAddWarmupSet: (Int) -> Unit,
+    onGenerateWarmupRamp: (Int) -> Unit,
+    onUpdateWarmupSet: (Int, Int, Double, Int) -> Unit,
+    onToggleWarmupComplete: (Int, Int) -> Unit,
+    onRemoveWarmupSet: (Int, Int) -> Unit,
     onAddExercise: (ExerciseDefinition) -> Unit,
     onSaveNewExercise: (ExerciseDefinition) -> Unit,
     onStartRest: (Int, String) -> Unit,
@@ -261,6 +267,12 @@ fun ActiveWorkoutScreen(
                     onUpdateSet = { setIdx, weightLbs, reps -> onUpdateSet(exIndex, setIdx, weightLbs, reps) },
                     onEffortCheckClick = { setIdx -> effortPickerTarget = exIndex to setIdx },
                     onAddSet = { onAddSet(exIndex) },
+                    onToggleWarmupExpand = { onToggleWarmupExpand(exIndex) },
+                    onAddWarmupSet = { onAddWarmupSet(exIndex) },
+                    onGenerateWarmupRamp = { onGenerateWarmupRamp(exIndex) },
+                    onUpdateWarmupSet = { wIdx, weightLbs, reps -> onUpdateWarmupSet(exIndex, wIdx, weightLbs, reps) },
+                    onToggleWarmupComplete = { wIdx -> onToggleWarmupComplete(exIndex, wIdx) },
+                    onRemoveWarmupSet = { wIdx -> onRemoveWarmupSet(exIndex, wIdx) },
                     onStartRest = { onStartRest(ex.restSeconds, ex.name) },
                     onOpenFormGuide = { onOpenExerciseGuide(ex.exerciseId, ex.name) }
                 )
@@ -371,6 +383,12 @@ private fun ActiveExerciseAccordionCard(
     onUpdateSet: (Int, Double, Int) -> Unit,
     onEffortCheckClick: (Int) -> Unit,
     onAddSet: () -> Unit,
+    onToggleWarmupExpand: () -> Unit,
+    onAddWarmupSet: () -> Unit,
+    onGenerateWarmupRamp: () -> Unit,
+    onUpdateWarmupSet: (Int, Double, Int) -> Unit,
+    onToggleWarmupComplete: (Int) -> Unit,
+    onRemoveWarmupSet: (Int) -> Unit,
     onStartRest: () -> Unit,
     onOpenFormGuide: () -> Unit
 ) {
@@ -517,6 +535,29 @@ private fun ActiveExerciseAccordionCard(
                     )
 
                     Spacer(Modifier.height(10.dp))
+
+                    // Per-Exercise Warm-up Section (light preparation sets before working sets)
+                    ExerciseWarmupSection(
+                        exercise = exercise,
+                        unitSystem = unitSystem,
+                        onToggleWarmupExpand = onToggleWarmupExpand,
+                        onAddWarmupSet = onAddWarmupSet,
+                        onGenerateWarmupRamp = onGenerateWarmupRamp,
+                        onUpdateWarmupSet = onUpdateWarmupSet,
+                        onToggleWarmupComplete = onToggleWarmupComplete,
+                        onRemoveWarmupSet = onRemoveWarmupSet
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Working Sets Label
+                    Text(
+                        text = "WORKING SETS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
 
                     // Set Table Headers: SET | PREVIOUS | LBS/KG | REPS | EFFORT
                     Row(
@@ -760,7 +801,7 @@ private fun ActiveExerciseAccordionCard(
 }
 
 @Composable
-private fun CompactMetricInput(
+internal fun CompactMetricInput(
     value: String,
     placeholder: String,
     onValueChange: (String) -> Unit,

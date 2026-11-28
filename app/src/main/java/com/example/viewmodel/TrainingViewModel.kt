@@ -367,6 +367,17 @@ class TrainingViewModel(
                 .filter { it.completed }
                 .maxOfOrNull { it.estimatedOneRm() } ?: 0.0
 
+            val prevWarmups = previousSessionEx?.warmupSets ?: emptyList()
+            val initialWarmups = prevWarmups.mapIndexed { wIdx, _ ->
+                LoggedSet(
+                    setNumber = wIdx + 1,
+                    weightLbs = 0.0,
+                    reps = 0,
+                    effortLevel = EffortLevel.EASY.name,
+                    completed = false,
+                    hitPr = false
+                )
+            }
             val prevSets = previousSessionEx?.sets ?: emptyList()
             val initialSets = (1..rx.targetSets.coerceAtLeast(1)).map { setNum ->
                 LoggedSet(
@@ -389,7 +400,10 @@ class TrainingViewModel(
                 targetMinReps = rx.minReps,
                 notes = previousSessionEx?.notes.orEmpty().ifBlank { rx.notes },
                 expanded = idx == 0,
+                warmupExpanded = prevWarmups.isNotEmpty(),
                 historicalBest1Rm = best1Rm,
+                previousWarmupSets = prevWarmups,
+                warmupSets = initialWarmups,
                 previousSets = prevSets,
                 sets = initialSets
             )
@@ -548,6 +562,145 @@ class TrainingViewModel(
         }
     }
 
+    fun toggleWarmupExpanded(exerciseIndex: Int) {
+        _activeDraft.update { draft ->
+            draft ?: return@update null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { idx, ex ->
+                    if (idx == exerciseIndex) ex.copy(warmupExpanded = !ex.warmupExpanded) else ex
+                }
+            )
+        }
+    }
+
+    fun addWarmupSetToActiveExercise(exerciseIndex: Int) {
+        _activeDraft.update { draft ->
+            draft ?: return@update null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { idx, ex ->
+                    if (idx != exerciseIndex || ex.warmupSets.size >= 15) ex
+                    else {
+                        val newWarmup = LoggedSet(
+                            setNumber = ex.warmupSets.size + 1,
+                            weightLbs = 0.0,
+                            reps = 0,
+                            effortLevel = EffortLevel.EASY.name,
+                            completed = false,
+                            hitPr = false
+                        )
+                        ex.copy(
+                            warmupExpanded = true,
+                            warmupSets = ex.warmupSets + newWarmup
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun generateWarmupRampForExercise(exerciseIndex: Int) {
+        _activeDraft.update { draft ->
+            draft ?: return@update null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { idx, ex ->
+                    if (idx != exerciseIndex) ex
+                    else {
+                        val targetWorkingWeight = ex.sets.maxOfOrNull { it.weightLbs }?.takeIf { it > 0.0 }
+                            ?: ex.previousSets.maxOfOrNull { it.weightLbs }?.takeIf { it > 0.0 }
+                            ?: 135.0
+                        val rampSets = StarterCatalog.calculateWarmupSets(targetWorkingWeight).mapIndexed { rIdx, ws ->
+                            LoggedSet(
+                                setNumber = rIdx + 1,
+                                weightLbs = ws.suggestedWeightLbs,
+                                reps = ws.reps,
+                                effortLevel = EffortLevel.EASY.name,
+                                completed = false,
+                                hitPr = false
+                            )
+                        }
+                        ex.copy(
+                            warmupExpanded = true,
+                            warmupSets = rampSets
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun updateWarmupSetWeightReps(exerciseIndex: Int, warmupIndex: Int, weightLbs: Double, reps: Int) {
+        _activeDraft.update { draft ->
+            draft ?: return@update null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { eIdx, ex ->
+                    if (eIdx != exerciseIndex) ex
+                    else {
+                        val updated = ex.warmupSets.mapIndexed { wIdx, wSet ->
+                            if (wIdx != warmupIndex) wSet
+                            else wSet.copy(
+                                weightLbs = weightLbs.coerceAtLeast(0.0),
+                                reps = reps.coerceAtLeast(0),
+                                hitPr = false
+                            )
+                        }
+                        ex.copy(warmupSets = updated)
+                    }
+                }
+            )
+        }
+    }
+
+    fun toggleWarmupSetCompleted(exerciseIndex: Int, warmupIndex: Int) {
+        _activeDraft.update { draft ->
+            draft ?: return@update null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { eIdx, ex ->
+                    if (eIdx != exerciseIndex) ex
+                    else {
+                        val updated = ex.warmupSets.mapIndexed { wIdx, wSet ->
+                            if (wIdx != warmupIndex) wSet
+                            else if (wSet.completed) {
+                                wSet.copy(completed = false, hitPr = false)
+                            } else {
+                                val prev = ex.previousWarmupSets.getOrNull(wIdx)
+                                val resolvedWeight = if (wSet.weightLbs > 0.0) wSet.weightLbs else (prev?.weightLbs ?: 0.0)
+                                val resolvedReps = if (wSet.reps > 0) wSet.reps else (prev?.reps ?: 10)
+                                wSet.copy(
+                                    weightLbs = resolvedWeight,
+                                    reps = resolvedReps,
+                                    effortLevel = EffortLevel.EASY.name,
+                                    completed = true,
+                                    hitPr = false
+                                )
+                            }
+                        }
+                        ex.copy(warmupSets = updated)
+                    }
+                }
+            )
+        }
+    }
+
+    fun removeWarmupSet(exerciseIndex: Int, warmupIndex: Int) {
+        _activeDraft.update { draft ->
+            draft ?: return@update null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { eIdx, ex ->
+                    if (eIdx != exerciseIndex) ex
+                    else {
+                        val remaining = ex.warmupSets
+                            .filterIndexed { wIdx, _ -> wIdx != warmupIndex }
+                            .mapIndexed { newIdx, s -> s.copy(setNumber = newIdx + 1) }
+                        ex.copy(
+                            warmupSets = remaining,
+                            warmupExpanded = remaining.isNotEmpty() && ex.warmupExpanded
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun addExerciseToActiveWorkout(def: ExerciseDefinition) {
         _activeDraft.update { draft ->
             draft ?: return@update null
@@ -620,6 +773,9 @@ class TrainingViewModel(
     fun finishActiveWorkout() {
         val draft = _activeDraft.value ?: return
         val loggedExercises = draft.exercises.map { ex ->
+            val persistedWarmups = ex.warmupSets
+                .filter { it.completed || it.weightLbs > 0.0 || it.reps > 0 }
+                .mapIndexed { idx, s -> s.copy(setNumber = idx + 1, hitPr = false) }
             LoggedExercise(
                 exerciseId = ex.exerciseId,
                 name = ex.name,
@@ -628,6 +784,7 @@ class TrainingViewModel(
                 restSeconds = ex.restSeconds,
                 notes = ex.notes,
                 hitPr = ex.hitPr,
+                warmupSets = persistedWarmups,
                 sets = ex.sets
             )
         }
@@ -934,6 +1091,10 @@ class TrainingViewModel(
                 thumbnailKey = "lower",
                 restSeconds = 180,
                 hitPr = true,
+                warmupSets = listOf(
+                    LoggedSet(1, 95.0, 10, EffortLevel.EASY.name, completed = true, hitPr = false),
+                    LoggedSet(2, 135.0, 6, EffortLevel.EASY.name, completed = true, hitPr = false)
+                ),
                 sets = listOf(
                     LoggedSet(1, 185.0, 8, EffortLevel.MODERATE.name, completed = true, hitPr = false),
                     LoggedSet(2, 195.0, 8, EffortLevel.HARD.name, completed = true, hitPr = false),

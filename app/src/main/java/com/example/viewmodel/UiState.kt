@@ -38,12 +38,16 @@ data class LoggedExerciseDraft(
     val targetMinReps: Int = 8,
     val notes: String = "",
     val expanded: Boolean = false,
+    val warmupExpanded: Boolean = false,
     val historicalBest1Rm: Double = 0.0,
+    val previousWarmupSets: List<com.example.data.LoggedSet> = emptyList(),
+    val warmupSets: List<com.example.data.LoggedSet> = emptyList(),
     val previousSets: List<com.example.data.LoggedSet> = emptyList(),
     val sets: List<com.example.data.LoggedSet> = emptyList()
 ) {
     val hitPr: Boolean get() = sets.any { it.hitPr }
     val allDone: Boolean get() = sets.isNotEmpty() && sets.all { it.completed }
+    val completedWarmupCount: Int get() = warmupSets.count { it.completed }
 }
 
 data class WeeklyAnalyticsSnapshot(

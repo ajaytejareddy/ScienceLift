@@ -22,7 +22,7 @@ object ExportService {
 
     fun buildCsv(sessions: List<WorkoutSession>, unitSystem: UnitSystem): String {
         val sb = StringBuilder()
-        sb.appendLine("date_iso,week_key,workout_title,focus,activity_type,duration_min,exercise,muscle_group,set_number,weight_${unitSystem.suffix.lowercase()},reps,effort,est_1rm_${unitSystem.suffix.lowercase()},is_pr,notes")
+        sb.appendLine("date_iso,week_key,workout_title,focus,activity_type,duration_min,exercise,muscle_group,set_type,set_number,weight_${unitSystem.suffix.lowercase()},reps,effort,est_1rm_${unitSystem.suffix.lowercase()},is_pr,notes")
         sessions.forEach { s ->
             val dateStr = s.createdAt?.toDate()?.let { isoFormat.format(it) } ?: isoFormat.format(Date())
             val durationMin = (s.durationSeconds / 60).coerceAtLeast(1)
@@ -30,18 +30,29 @@ object ExportService {
                 sb.appendLine(
                     listOf(
                         dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
-                        durationMin.toString(), "", "", "0", "0", "0", "", "0", "false", s.notes.orEmpty()
+                        durationMin.toString(), "", "", "", "0", "0", "0", "", "0", "false", s.notes.orEmpty()
                     ).joinToString(",") { csvEscape(it) }
                 )
             } else {
                 s.exercises.forEach { ex ->
+                    ex.warmupSets.forEach { set ->
+                        val weightDisplay = unitSystem.formatWeight(set.weightLbs)
+                        sb.appendLine(
+                            listOf(
+                                dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
+                                durationMin.toString(), ex.name, ex.primaryMuscle, "warmup",
+                                set.setNumber.toString(), weightDisplay, set.reps.toString(),
+                                "WARMUP", "0", "false", ex.notes
+                            ).joinToString(",") { csvEscape(it) }
+                        )
+                    }
                     ex.sets.forEach { set ->
                         val weightDisplay = unitSystem.formatWeight(set.weightLbs)
                         val oneRmDisplay = unitSystem.formatWeight(set.estimatedOneRm())
                         sb.appendLine(
                             listOf(
                                 dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
-                                durationMin.toString(), ex.name, ex.primaryMuscle,
+                                durationMin.toString(), ex.name, ex.primaryMuscle, "working",
                                 set.setNumber.toString(), weightDisplay, set.reps.toString(),
                                 set.effortLevel, oneRmDisplay, set.hitPr.toString(), ex.notes
                             ).joinToString(",") { csvEscape(it) }
@@ -91,6 +102,16 @@ object ExportService {
                     put("notes", ex.notes)
                     put("hitPr", ex.hitPr)
                 }
+                val warmupArray = JSONArray()
+                ex.warmupSets.forEach { set ->
+                    warmupArray.put(JSONObject().apply {
+                        put("setNumber", set.setNumber)
+                        put("weightLbs", set.weightLbs)
+                        put("reps", set.reps)
+                        put("completed", set.completed)
+                    })
+                }
+                exJson.put("warmupSets", warmupArray)
                 val setArray = JSONArray()
                 ex.sets.forEach { set ->
                     setArray.put(JSONObject().apply {

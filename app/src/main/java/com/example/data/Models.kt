@@ -219,6 +219,7 @@ data class LoggedExercise(
     val restSeconds: Int = 120,
     val notes: String = "",
     val hitPr: Boolean = false,
+    val warmupSets: List<LoggedSet> = emptyList(),
     val sets: List<LoggedSet> = emptyList()
 ) {
     fun allSetsDone(): Boolean = sets.isNotEmpty() && sets.all { it.completed }

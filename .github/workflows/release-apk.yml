@@ -1,0 +1,144 @@
+name: Auto Release APK & Source Zip
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-version-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read app version from app/build.gradle.kts
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'EOF'
+          import os, re, subprocess, sys
+
+          with open("app/build.gradle.kts", "r", encoding="utf-8") as f:
+              content = f.read()
+
+          name_match = re.search(r'versionName\s*=\s*"([0-9A-Za-z._-]+)"', content)
+          code_match = re.search(r'versionCode\s*=\s*([0-9]+)', content)
+          if not name_match or not code_match:
+              print("Could not find valid versionName and versionCode in app/build.gradle.kts", file=sys.stderr)
+              sys.exit(1)
+
+          version_name = name_match.group(1)
+          version_code = code_match.group(1)
+          tag = f"v{version_name}"
+
+          # Check if this release tag already exists on GitHub
+          exists = subprocess.run(
+              ["gh", "release", "view", tag],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL
+          ).returncode == 0
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          should_release = (not exists) or (event_name == "workflow_dispatch")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version_name={version_name}\n")
+              out.write(f"version_code={version_code}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"release_exists={'true' if exists else 'false'}\n")
+              out.write(f"should_release={'true' if should_release else 'false'}\n")
+
+          print(f"Detected versionName={version_name}, versionCode={version_code}, tag={tag}, exists={exists}, should_release={should_release}")
+          EOF
+
+      - name: Skip if version has not changed
+        if: steps.version.outputs.should_release != 'true'
+        run: |
+          echo "Release ${{ steps.version.outputs.tag }} already exists. Bump versionName in app/build.gradle.kts to publish a new release."
+
+      - name: Set up JDK 21
+        if: steps.version.outputs.should_release == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        if: steps.version.outputs.should_release == 'true'
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -n "$SDK_DIR" ] && [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle 9.3.1
+        if: steps.version.outputs.should_release == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Restore signing keystore
+        if: steps.version.outputs.should_release == 'true'
+        run: |
+          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Build installable APK
+        if: steps.version.outputs.should_release == 'true'
+        run: |
+          gradle :app:assembleDebug --no-daemon
+
+      - name: Package APK and source code zip
+        if: steps.version.outputs.should_release == 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          mkdir -p release_assets
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Expected APK not found at $APK_SRC" >&2
+            exit 1
+          fi
+          cp "$APK_SRC" "release_assets/ScienceLift-v${VERSION_NAME}.apk"
+          git archive --format=zip --prefix="ScienceLift-v${VERSION_NAME}/" --output="release_assets/ScienceLift-v${VERSION_NAME}-source.zip" HEAD
+          ls -lh release_assets/
+
+      - name: Create or update GitHub Release
+        if: steps.version.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          RELEASE_EXISTS: ${{ steps.version.outputs.release_exists }}
+        run: |
+          APK_FILE="release_assets/ScienceLift-v${VERSION_NAME}.apk"
+          ZIP_FILE="release_assets/ScienceLift-v${VERSION_NAME}-source.zip"
+
+          if [ "$RELEASE_EXISTS" = "true" ]; then
+            gh release upload "$TAG" "$APK_FILE" "$ZIP_FILE" --clobber
+          else
+            cat > release_assets/notes.md <<EOF
+          Automated release for ScienceLift **v${VERSION_NAME}** (versionCode ${VERSION_CODE}).
+
+          ### Included Downloads
+          - **ScienceLift-v${VERSION_NAME}.apk** — Installable Android APK
+          - **ScienceLift-v${VERSION_NAME}-source.zip** — Clean source code archive
+          EOF
+            sed -i 's/^          //' release_assets/notes.md
+            gh release create "$TAG" "$APK_FILE" "$ZIP_FILE" \
+              --title "ScienceLift v${VERSION_NAME}" \
+              --notes-file release_assets/notes.md \
+              --generate-notes
+          fi

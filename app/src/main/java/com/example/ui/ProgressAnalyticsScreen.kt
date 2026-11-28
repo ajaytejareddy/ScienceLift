@@ -253,13 +253,14 @@ fun ProgressAnalyticsScreen(
                                     HorizontalDivider(color = ext.cardBorder)
                                     session.exercises.forEach { ex ->
                                         val best = ex.sets.maxByOrNull { it.estimatedOneRm() }
+                                        val warmupPrefix = if (ex.warmupSets.isNotEmpty()) "${ex.warmupSets.size}W + " else ""
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(ex.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                             Text(
-                                                text = if (best != null) "${ex.sets.size}× (${unitSystem.formatWeight(best.weightLbs)}×${best.reps})" else "${ex.sets.size} sets",
+                                                text = if (best != null) "$warmupPrefix${ex.sets.size}× (${unitSystem.formatWeight(best.weightLbs)}×${best.reps})" else "$warmupPrefix${ex.sets.size} sets",
                                                 style = MonoMetricSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
