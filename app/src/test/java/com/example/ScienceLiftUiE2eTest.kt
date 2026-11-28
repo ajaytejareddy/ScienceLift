@@ -11,11 +11,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.example.data.ActivityType
+import com.example.data.ClientAppConfig
 import com.example.data.DayTemplate
 import com.example.data.EffortLevel
 import com.example.data.ExerciseDefinition
 import com.example.data.FitnessGoal
 import com.example.data.HealthConnectUiState
+import com.example.data.InstallSource
 import com.example.data.LoggedSet
 import com.example.data.ExercisePrescription
 import com.example.data.PublicProfile
@@ -27,13 +29,17 @@ import com.example.data.currentWeekKey
 import com.example.ui.ActiveWorkoutScreen
 import com.example.ui.AiCoachScreen
 import com.example.ui.DashboardScreen
+import com.example.ui.ForceUpdateScreen
 import com.example.ui.FriendsSocialScreen
+import com.example.ui.InviteOnlyAccessScreen
 import com.example.ui.ProfileSettingsScreen
+import com.example.ui.SoftUpdateBanner
 import com.example.ui.WorkoutScheduleScreen
 import com.example.ui.theme.ScienceLiftTheme
 import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.ActiveWorkoutDraft
 import com.example.viewmodel.AiStreamState
+import com.example.viewmodel.AiUsageQuota
 import com.example.viewmodel.LoggedExerciseDraft
 import com.example.viewmodel.WeeklyAnalyticsSnapshot
 import org.junit.Assert.assertEquals
@@ -441,4 +447,161 @@ class ScienceLiftUiE2eTest {
             .assertIsNotEnabled()
         assertFalse(asked)
     }
+
+    @Test
+    fun `ai coach locks live AI in demo mode and prompts sign-in`() {
+        var clickedSignIn = false
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                AiCoachScreen(
+                    reviews = emptyList(),
+                    isGeneratingReview = false,
+                    reviewError = null,
+                    chatHistory = emptyList(),
+                    chatState = AiStreamState.Idle,
+                    onGenerateReview = {},
+                    onApplyRecommendation = { _, _ -> },
+                    onAskCoach = {},
+                    onBack = {},
+                    aiQuota = AiUsageQuota(workoutsLoggedCount = 3, requiresSignIn = true),
+                    isDemoMode = true,
+                    onSwitchToGoogleSignIn = { clickedSignIn = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("ai_demo_signin_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("generate_ai_review_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("ai_sign_in_cta").performClick()
+        composeRule.waitForIdle()
+        assertTrue(clickedSignIn)
+    }
+
+    @Test
+    fun `ai coach disables adaptive review until at least one workout is logged`() {
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                AiCoachScreen(
+                    reviews = emptyList(),
+                    isGeneratingReview = false,
+                    reviewError = null,
+                    chatHistory = emptyList(),
+                    chatState = AiStreamState.Idle,
+                    onGenerateReview = {},
+                    onApplyRecommendation = { _, _ -> },
+                    onAskCoach = {},
+                    onBack = {},
+                    aiQuota = AiUsageQuota(workoutsLoggedCount = 0, requiresSignIn = false),
+                    isDemoMode = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("generate_ai_review_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("ai_review_quota_label").assertIsDisplayed()
+    }
+
+    @Test
+    fun `force update screen displays channel-specific CTA for GitHub and Play Store`() {
+        var updateTapped = false
+        var recheckTapped = false
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                ForceUpdateScreen(
+                    currentVersionName = "1.3.3",
+                    config = ClientAppConfig(
+                        minVersionCode = 12,
+                        latestVersionCode = 12,
+                        latestVersionName = "1.3.4",
+                        releaseNotes = "Security allowlist and AI coach polish.",
+                        githubReleaseUrl = "https://github.com/user/ScienceLift/releases/latest"
+                    ),
+                    installSource = InstallSource.GITHUB_APK,
+                    isChecking = false,
+                    onUpdateNow = { updateTapped = true },
+                    onRecheck = { recheckTapped = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("force_update_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Download Update on GitHub").assertIsDisplayed()
+        composeRule.onNodeWithTag("force_update_cta").performClick()
+        composeRule.onNodeWithTag("force_update_recheck").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(updateTapped)
+        assertTrue(recheckTapped)
+    }
+
+    @Test
+    fun `soft update banner supports updating and dismissing cleanly`() {
+        var updated = false
+        var dismissed = false
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                SoftUpdateBanner(
+                    visible = true,
+                    config = ClientAppConfig(
+                        minVersionCode = 12,
+                        latestVersionCode = 13,
+                        latestVersionName = "1.3.5"
+                    ),
+                    installSource = InstallSource.PLAY_STORE,
+                    onUpdateNow = { updated = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("soft_update_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("soft_update_cta").performClick()
+        composeRule.onNodeWithTag("soft_update_dismiss").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(updated)
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `invite only beta screen wires offline demo mode, recheck, and sign out actions`() {
+        var demoClicked = false
+        var recheckClicked = false
+        var signOutClicked = false
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                InviteOnlyAccessScreen(
+                    email = "friend@gmail.com",
+                    isRechecking = false,
+                    onTryDemoMode = { demoClicked = true },
+                    onRecheckAccess = { recheckClicked = true },
+                    onSignOut = { signOutClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("invite_only_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("friend@gmail.com").assertIsDisplayed()
+        composeRule.onNodeWithTag("invite_only_demo_button").performClick()
+        composeRule.onNodeWithTag("invite_only_recheck_button").performClick()
+        composeRule.onNodeWithTag("invite_only_signout_button").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(demoClicked)
+        assertTrue(recheckClicked)
+        assertTrue(signOutClicked)
+    }
 }
+
+

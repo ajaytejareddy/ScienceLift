@@ -202,7 +202,55 @@ class TrainingViewModel(
     private val _coachHistory = MutableStateFlow<List<Pair<Boolean, String>>>(emptyList())
     val coachHistory: StateFlow<List<Pair<Boolean, String>>> = _coachHistory.asStateFlow()
 
+    private val aiQuotaDayTick = MutableStateFlow(0)
+
+    val aiUsageQuota: StateFlow<AiUsageQuota> = combine(
+        aiReviewsState,
+        workoutsState,
+        prefs.dailyAiChatUsage,
+        aiQuotaDayTick
+    ) { reviewsRes, workoutsRes, chatUsage, _ ->
+        val reviews = (reviewsRes as? UiState.Success)?.data.orEmpty()
+        val sessions = (workoutsRes as? UiState.Success)?.data.orEmpty()
+        val uid = currentDraftOwnerUid()
+        val today = todayIsoDateKey()
+        val dailyUsed = if (chatUsage.uid == uid && chatUsage.dayKey == today) chatUsage.count else 0
+        AiUsageQuota(
+            weeklyReviewsUsed = countRecentReviews(reviews),
+            weeklyReviewLimit = WEEKLY_AI_REVIEW_LIMIT,
+            dailyChatUsed = dailyUsed,
+            dailyChatLimit = DAILY_AI_CHAT_LIMIT,
+            workoutsLoggedCount = sessions.size,
+            requiresSignIn = isDemoMode
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        AiUsageQuota(
+            weeklyReviewLimit = WEEKLY_AI_REVIEW_LIMIT,
+            dailyChatLimit = DAILY_AI_CHAT_LIMIT,
+            requiresSignIn = isDemoMode
+        )
+    )
+
     private var coachStreamJob: Job? = null
+
+    fun refreshDailyQuota() {
+        aiQuotaDayTick.update { it + 1 }
+    }
+
+    private fun todayIsoDateKey(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun countRecentReviews(reviews: List<AiProgressReview>, nowMillis: Long = System.currentTimeMillis()): Int {
+        val windowStartMillis = nowMillis - AI_REVIEW_WINDOW_MILLIS
+        return reviews.count { review ->
+            val createdMillis = review.createdAt?.toDate()?.time
+                ?: review.updatedAt?.toDate()?.time
+                ?: 0L
+            createdMillis >= windowStartMillis
+        }
+    }
 
     private fun currentDraftOwnerUid(): String =
         if (isDemoMode) "demo_local" else Firebase.auth.currentUser?.uid.orEmpty()
@@ -1240,13 +1288,29 @@ class TrainingViewModel(
     // --- GEMINI AI ADAPTIVE PROGRESS REVIEWS & COACH CHAT ---
 
     fun generateAiProgressReview() {
+        if (_aiReviewGenerating.value) return
+        if (isDemoMode) {
+            _aiReviewError.value = "Sign in with Google to generate personalized Gemini AI progress reviews."
+            return
+        }
+        val sessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        if (sessions.isEmpty()) {
+            _aiReviewError.value = "Log at least 1 workout first so Gemini can analyze your actual sets, weights, and volume."
+            return
+        }
+        val existingReviews = (aiReviewsState.value as? UiState.Success)?.data.orEmpty()
+        val recentReviewCount = countRecentReviews(existingReviews)
+        if (recentReviewCount >= WEEKLY_AI_REVIEW_LIMIT) {
+            _aiReviewError.value = "Weekly review limit reached ($WEEKLY_AI_REVIEW_LIMIT reviews per 7 days). Keep logging workouts and check back next week."
+            return
+        }
+
         viewModelScope.launch {
             _aiReviewGenerating.value = true
             _aiReviewError.value = null
             val profile = (userProfileState.value as? UiState.Success)?.data
             val goal = FitnessGoal.safeValueOf(profile?.goal)
             val unit = UnitSystem.safeValueOf(profile?.unitSystem)
-            val sessions = (workoutsState.value as? UiState.Success)?.data ?: emptyList()
             val muscleSets = analyticsState.value.muscleWeeklySets
 
             val result = aiRepo.generateProgressReview(
@@ -1259,22 +1323,11 @@ class TrainingViewModel(
             )
             if (result.isSuccess) {
                 val review = result.getOrThrow()
-                if (isDemoMode) {
-                    val savedReview = review.copy(
-                        id = "demo_ai_${UUID.randomUUID().toString().take(8)}",
-                        userId = "demo_local",
-                        createdAt = Timestamp.now(),
-                        updatedAt = Timestamp.now()
-                    )
-                    _demoAiReviews.update { listOf(savedReview) + it }
-                    _statusMessage.value = "New Gemini AI progress review ready!"
+                val saveRes = repo!!.saveAiReview(review)
+                if (saveRes.isFailure) {
+                    _aiReviewError.value = saveRes.exceptionOrNull()?.localizedMessage
                 } else {
-                    val saveRes = repo!!.saveAiReview(review)
-                    if (saveRes.isFailure) {
-                        _aiReviewError.value = saveRes.exceptionOrNull()?.localizedMessage
-                    } else {
-                        _statusMessage.value = "New Gemini AI progress review ready!"
-                    }
+                    _statusMessage.value = "New Gemini AI progress review ready!"
                 }
             } else {
                 _aiReviewError.value = result.exceptionOrNull()?.localizedMessage ?: "AI review failed"
@@ -1358,6 +1411,17 @@ class TrainingViewModel(
         val clean = question.trim()
         if (clean.isEmpty()) return
         if (coachStreamJob?.isActive == true) return
+        if (isDemoMode) {
+            _coachChatState.value = AiStreamState.Error("Sign in with Google to chat with ScienceLift AI Coach.")
+            return
+        }
+        val uid = currentDraftOwnerUid()
+        val today = todayIsoDateKey()
+        if (!aiUsageQuota.value.canAskCoach) {
+            _coachChatState.value = AiStreamState.Error("Daily AI Coach limit reached ($DAILY_AI_CHAT_LIMIT questions/day). Resets tomorrow.")
+            return
+        }
+
         val previousTurns = _coachHistory.value
         _coachHistory.update { it + (true to clean) }
         coachStreamJob = viewModelScope.launch {
@@ -1381,6 +1445,7 @@ class TrainingViewModel(
                     _coachChatState.value = AiStreamState.Streaming(partial)
                 }
                 if (finalReply.isNotBlank()) {
+                    prefs.recordAiChatQuestion(uid = uid, dayKey = today)
                     _coachHistory.update { it + (false to finalReply) }
                     _coachChatState.value = AiStreamState.Success(finalReply)
                 } else {
@@ -1662,6 +1727,10 @@ class TrainingViewModel(
     }
 
     companion object {
+        const val WEEKLY_AI_REVIEW_LIMIT = 2
+        const val DAILY_AI_CHAT_LIMIT = 10
+        const val AI_REVIEW_WINDOW_MILLIS = 7L * 24L * 60L * 60L * 1000L
+
         fun factory(application: Application, isDemoMode: Boolean): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -1671,3 +1740,4 @@ class TrainingViewModel(
             }
     }
 }
+

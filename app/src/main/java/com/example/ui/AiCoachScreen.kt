@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -52,6 +53,7 @@ import com.example.data.AiProgressReview
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricMedium
 import com.example.viewmodel.AiStreamState
+import com.example.viewmodel.AiUsageQuota
 
 @Composable
 fun AiCoachScreen(
@@ -63,7 +65,10 @@ fun AiCoachScreen(
     onGenerateReview: () -> Unit,
     onApplyRecommendation: (AiProgressReview, Int) -> Unit,
     onAskCoach: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    aiQuota: AiUsageQuota = AiUsageQuota(workoutsLoggedCount = 1),
+    isDemoMode: Boolean = false,
+    onSwitchToGoogleSignIn: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -119,37 +124,112 @@ fun AiCoachScreen(
             )
         }
 
+        if (isDemoMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("ai_demo_signin_banner")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            "Sign in with Google for Live AI",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        "Adaptive Progress Reviews and AI Coach chat are linked to your Google account so your logged training data syncs and fair usage limits apply.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onSwitchToGoogleSignIn,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("ai_sign_in_cta")
+                    ) {
+                        Text("Sign in with Google")
+                    }
+                }
+            }
+        }
+
         if (selectedTab == 0) {
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .widthIn(max = 640.dp),
+                    .widthIn(max = 640.dp)
+                    .testTag("ai_reviews_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
-                    Button(
-                        onClick = onGenerateReview,
-                        enabled = !isGeneratingReview,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("generate_ai_review_button")
-                    ) {
-                        if (isGeneratingReview) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
+                    val canGenerate = !isGeneratingReview && !isDemoMode && aiQuota.canGenerateReview
+                    val buttonLabel = when {
+                        isDemoMode -> "Sign in to Generate Review"
+                        !aiQuota.hasLoggedWorkouts -> "Log 1 Workout to Unlock Review"
+                        aiQuota.weeklyReviewsRemaining <= 0 -> "Weekly Limit Reached (${aiQuota.weeklyReviewLimit}/${aiQuota.weeklyReviewLimit})"
+                        else -> "Generate New Adaptive Review"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = onGenerateReview,
+                            enabled = canGenerate,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("generate_ai_review_button")
+                        ) {
+                            if (isGeneratingReview) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Analyzing training logs with Gemini...")
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(buttonLabel, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (!isDemoMode) {
+                            val quotaCaption = when {
+                                !aiQuota.hasLoggedWorkouts ->
+                                    "Complete at least 1 workout session so Gemini can analyze real sets & loads."
+                                aiQuota.weeklyReviewsRemaining <= 0 ->
+                                    "You've used all ${aiQuota.weeklyReviewLimit} adaptive reviews in the last 7 days."
+                                else ->
+                                    "${aiQuota.weeklyReviewsRemaining} of ${aiQuota.weeklyReviewLimit} weekly adaptive reviews remaining"
+                            }
+                            Text(
+                                text = quotaCaption,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("ai_review_quota_label")
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Analyzing training logs with Gemini...")
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Generate New Adaptive Review", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -184,9 +264,20 @@ fun AiCoachScreen(
                                 modifier = Modifier.padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("Ready for your first AI review", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "Gemini inspects your active split, logged sets, RPE effort ratings, and weekly volume per muscle group to recommend exact progressive overload steps.",
+                                    text = if (!isDemoMode && !aiQuota.hasLoggedWorkouts) {
+                                        "Log your first workout to unlock AI reviews"
+                                    } else {
+                                        "Ready for your first AI review"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = if (!isDemoMode && !aiQuota.hasLoggedWorkouts) {
+                                        "Finish at least one workout session first. Once you have real sets, weights, and RPE ratings logged, Gemini will build exact progressive overload recommendations for your split."
+                                    } else {
+                                        "Gemini inspects your active split, logged sets, RPE effort ratings, and weekly volume per muscle group to recommend exact progressive overload steps."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -234,31 +325,69 @@ fun AiCoachScreen(
                             )
 
                             review.recommendations.forEachIndexed { idx, rec ->
+                                val actionBadge = when (rec.actionType.uppercase()) {
+                                    "INCREASE_LOAD" -> "INCREASE LOAD"
+                                    "ADD_VOLUME" -> "ADD VOLUME"
+                                    "DELOAD" -> "DELOAD"
+                                    "FORM_FOCUS" -> "FORM FOCUS"
+                                    else -> rec.actionType.replace('_', ' ').uppercase()
+                                }
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     border = BorderStroke(1.dp, if (rec.applied) ext.emeraldBorder else ext.cardBorder),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
                                         ) {
-                                            Text(rec.exerciseName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                                             Text(
-                                                rec.suggestedChange,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
+                                                text = rec.exerciseName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
                                             )
+                                            if (actionBadge.isNotBlank()) {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = actionBadge,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (rec.suggestedChange.isNotBlank()) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = rec.suggestedChange,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
                                         }
                                         Text(
-                                            rec.rationale,
+                                            text = rec.rationale,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Spacer(Modifier.height(4.dp))
                                         if (rec.applied) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -272,7 +401,7 @@ fun AiCoachScreen(
                                                 onClick = { onApplyRecommendation(review, idx) },
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                                             ) {
-                                                Text("Mark Applied")
+                                                Text("Apply to Split")
                                             }
                                         }
                                     }
@@ -309,6 +438,7 @@ fun AiCoachScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 val isBusy = chatState is AiStreamState.Loading || chatState is AiStreamState.Streaming
+                                val canSendQuestion = !isBusy && !isDemoMode && aiQuota.canAskCoach
                                 listOf(
                                     "How should I progress my Back Squat this week?",
                                     "Is my hamstring vs quad volume balanced?",
@@ -316,7 +446,7 @@ fun AiCoachScreen(
                                 ).forEachIndexed { index, suggestion ->
                                     OutlinedButton(
                                         onClick = { onAskCoach(suggestion) },
-                                        enabled = !isBusy,
+                                        enabled = canSendQuestion,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("ai_suggested_prompt_$index")
@@ -384,32 +514,68 @@ fun AiCoachScreen(
                 }
             }
 
-            Row(
+            val isStreamingOrLoading = chatState is AiStreamState.Loading || chatState is AiStreamState.Streaming
+            val canAskNow = !isDemoMode && aiQuota.canAskCoach && !isStreamingOrLoading
+            val chatQuotaText = when {
+                isDemoMode -> "Sign in with Google to ask ScienceLift AI Coach"
+                aiQuota.dailyChatRemaining <= 0 -> "Daily limit reached (${aiQuota.dailyChatLimit}/${aiQuota.dailyChatLimit}) • Resets tomorrow"
+                else -> "${aiQuota.dailyChatRemaining} of ${aiQuota.dailyChatLimit} AI coach questions left today"
+            }
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 640.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                OutlinedTextField(
-                    value = questionInput,
-                    onValueChange = { questionInput = it },
-                    placeholder = { Text("Ask about form, volume, or PRs...") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f).testTag("ai_coach_input")
-                )
-                IconButton(
-                    onClick = {
-                        if (questionInput.isNotBlank()) {
-                            onAskCoach(questionInput)
-                            questionInput = ""
-                        }
+                Text(
+                    text = chatQuotaText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!isDemoMode && aiQuota.dailyChatRemaining <= 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    enabled = chatState !is AiStreamState.Loading && chatState !is AiStreamState.Streaming,
-                    modifier = Modifier.testTag("ai_coach_send_button")
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .testTag("ai_chat_quota_label")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send question", tint = MaterialTheme.colorScheme.primary)
+                    OutlinedTextField(
+                        value = questionInput,
+                        onValueChange = { questionInput = it },
+                        enabled = !isDemoMode && aiQuota.canAskCoach,
+                        placeholder = {
+                            Text(
+                                if (isDemoMode) "Sign in with Google to chat..."
+                                else if (!aiQuota.canAskCoach) "Daily limit reached"
+                                else "Ask about form, volume, or PRs..."
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("ai_coach_input")
+                    )
+                    IconButton(
+                        onClick = {
+                            if (questionInput.isNotBlank()) {
+                                onAskCoach(questionInput)
+                                questionInput = ""
+                            }
+                        },
+                        enabled = canAskNow,
+                        modifier = Modifier.testTag("ai_coach_send_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send question",
+                            tint = if (canAskNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

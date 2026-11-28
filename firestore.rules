@@ -12,12 +12,56 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() > 3 &&
+             request.auth.token.email_verified == true;
+    }
+
+    function hasAllowedEmailDoc() {
+      return hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/allowedEmails/$(request.auth.token.email.lower()));
+    }
+
+    function allowedEmailData() {
+      return get(/databases/$(database)/documents/allowedEmails/$(request.auth.token.email.lower())).data;
+    }
+
+    function isAdminOwner() {
+      return hasAllowedEmailDoc() &&
+             allowedEmailData().get('enabled', true) == true &&
+             allowedEmailData().get('role', 'member') == 'admin';
+    }
+
+    function isAllowlisted() {
+      return hasAllowedEmailDoc() &&
+             allowedEmailData().get('enabled', true) == true;
+    }
+
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return isAllowlisted() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidClientAppConfig(data) {
+      return data.keys().hasOnly(['minVersionCode', 'latestVersionCode', 'latestVersionName', 'releaseNotes', 'githubReleaseUrl', 'playStoreUrl']) &&
+             (!('minVersionCode' in data) || (data.minVersionCode is int && data.minVersionCode >= 0 && data.minVersionCode <= 1000000)) &&
+             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 0 && data.latestVersionCode <= 1000000)) &&
+             (!('latestVersionName' in data) || (data.latestVersionName is string && data.latestVersionName.size() <= 40)) &&
+             (!('releaseNotes' in data) || (data.releaseNotes is string && data.releaseNotes.size() <= 500)) &&
+             (!('githubReleaseUrl' in data) || (data.githubReleaseUrl is string && data.githubReleaseUrl.size() <= 400)) &&
+             (!('playStoreUrl' in data) || (data.playStoreUrl is string && data.playStoreUrl.size() <= 400));
+    }
+
+    function isValidAllowedEmail(data) {
+      return data.keys().hasOnly(['enabled', 'role', 'note']) &&
+             (!('enabled' in data) || data.enabled is bool) &&
+             (!('role' in data) || data.role in ['member', 'admin']) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 120));
     }
 
     function incoming() {
@@ -196,7 +240,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'friendCode', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isAllowlisted() &&
                        isValidUserProfile(incoming()) &&
                        isOwner(userId) &&
                        isValidId(userId) &&
@@ -219,7 +263,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['userId', 'name', 'phaseLabel', 'goal', 'days', 'custom', 'createdAt', 'updatedAt']) &&
                          isValidWorkoutProgram(incoming());
 
-        allow update: if isSignedIn() &&
+        allow update: if isAllowlisted() &&
                          isValidWorkoutProgram(incoming()) &&
                          isOwner(userId) &&
                          isValidId(programId) &&
@@ -242,7 +286,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['userId', 'name', 'primaryMuscle', 'secondaryMuscles', 'equipment', 'unilateral', 'defaultRestSeconds', 'thumbnailKey', 'custom', 'notes', 'youtubeUrl', 'createdAt', 'updatedAt']) &&
                          isValidExerciseDefinition(incoming());
 
-        allow update: if isSignedIn() &&
+        allow update: if isAllowlisted() &&
                          isValidExerciseDefinition(incoming()) &&
                          isOwner(userId) &&
                          isValidId(exerciseId) &&
@@ -265,7 +309,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['userId', 'programId', 'dayKey', 'weekKey', 'title', 'focusSubtitle', 'durationSeconds', 'totalVolumeLbs', 'prCount', 'activityType', 'exercises', 'notes', 'createdAt', 'updatedAt']) &&
                          isValidWorkoutSession(incoming());
 
-        allow update: if isSignedIn() &&
+        allow update: if isAllowlisted() &&
                          isValidWorkoutSession(incoming()) &&
                          isOwner(userId) &&
                          isValidId(workoutId) &&
@@ -288,7 +332,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['userId', 'headline', 'summary', 'readinessScore', 'recommendations', 'createdAt', 'updatedAt']) &&
                          isValidAiProgressReview(incoming());
 
-        allow update: if isSignedIn() &&
+        allow update: if isAllowlisted() &&
                          isValidAiProgressReview(incoming()) &&
                          isOwner(userId) &&
                          isValidId(insightId) &&
@@ -302,7 +346,7 @@ service cloud.firestore {
 
     // --- PUBLIC NON-PII LIFTER PROFILES (GET BY UID ONLY) ---
     match /publicProfiles/{profileId} {
-      allow get: if isSignedIn() && isValidId(profileId);
+      allow get: if isAllowlisted() && isValidId(profileId);
       allow list: if false;
 
       allow create: if isOwner(profileId) &&
@@ -312,7 +356,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'friendCode', 'goal', 'totalWorkouts', 'totalVolumeLbs', 'currentStreakDays', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isAllowlisted() &&
                        isValidPublicProfile(incoming()) &&
                        isOwner(profileId) &&
                        isValidId(profileId) &&
@@ -326,17 +370,17 @@ service cloud.firestore {
 
     // --- FRIEND CODE O(1) DIRECTORY ---
     match /friendCodes/{code} {
-      allow get: if isSignedIn() && isValidId(code);
+      allow get: if isAllowlisted() && isValidId(code);
       allow list: if false;
 
-      allow create: if isSignedIn() &&
+      allow create: if isAllowlisted() &&
                        isValidId(code) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'friendCode', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'friendCode', 'createdAt', 'updatedAt']) &&
                        isValidFriendCode(incoming(), code);
 
-      allow update: if isSignedIn() &&
+      allow update: if isAllowlisted() &&
                        isValidFriendCode(incoming(), code) &&
                        isValidId(code) &&
                        existing().userId == request.auth.uid &&
@@ -345,15 +389,15 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(code) && existing().userId == request.auth.uid;
+      allow delete: if isAllowlisted() && isValidId(code) && existing().userId == request.auth.uid;
     }
 
     // --- LIVE SOCIAL FEED (FRIENDS & COMMUNITY) ---
     match /socialPosts/{postId} {
-      allow get: if isSignedIn() && isValidId(postId) && canViewSocialPost(existing());
-      allow list: if isSignedIn() && canViewSocialPost(resource.data);
+      allow get: if isAllowlisted() && isValidId(postId) && canViewSocialPost(existing());
+      allow list: if isAllowlisted() && canViewSocialPost(resource.data);
 
-      allow create: if isSignedIn() &&
+      allow create: if isAllowlisted() &&
                        isValidId(postId) &&
                        incoming().authorId == request.auth.uid &&
                        request.auth.uid in incoming().audienceUids &&
@@ -363,7 +407,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['authorId', 'authorName', 'postType', 'workoutTitle', 'caption', 'totalVolumeLbs', 'durationMinutes', 'prCount', 'muscleTags', 'visibility', 'audienceUids', 'kudosUids', 'commentCount', 'routineSnapshot', 'createdAt', 'updatedAt']) &&
                        isValidSocialPost(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isAllowlisted() &&
                        isValidSocialPost(incoming()) &&
                        isValidId(postId) &&
                        incoming().authorId == existing().authorId &&
@@ -381,11 +425,11 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'updatedAt']))
                        );
 
-      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+      allow delete: if isAllowlisted() && isValidId(postId) && existing().authorId == request.auth.uid;
 
       // Comments Subcollection (Denormalized audience metadata for zero-get list queries)
       match /comments/{commentId} {
-        allow get: if isSignedIn() &&
+        allow get: if isAllowlisted() &&
                       isValidId(postId) &&
                       isValidId(commentId) &&
                       (existing().authorId == request.auth.uid ||
@@ -393,13 +437,13 @@ service cloud.firestore {
                        request.auth.uid in existing().audienceUids ||
                        existing().visibility == 'COMMUNITY');
 
-        allow list: if isSignedIn() &&
+        allow list: if isAllowlisted() &&
                        (resource.data.authorId == request.auth.uid ||
                         resource.data.postAuthorId == request.auth.uid ||
                         request.auth.uid in resource.data.audienceUids ||
                         resource.data.visibility == 'COMMUNITY');
 
-        allow create: if isSignedIn() &&
+        allow create: if isAllowlisted() &&
                          isValidId(postId) &&
                          isValidId(commentId) &&
                          incoming().authorId == request.auth.uid &&
@@ -414,11 +458,27 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if isSignedIn() &&
+        allow delete: if isAllowlisted() &&
                          isValidId(postId) &&
                          isValidId(commentId) &&
                          (existing().authorId == request.auth.uid || existing().postAuthorId == request.auth.uid);
       }
+    }
+
+    // --- REMOTE CLIENT UPDATE CONFIG (PUBLIC SINGLE-DOC READ, OWNER-ONLY WRITE) ---
+    match /appConfig/{configId} {
+      allow get: if configId == 'client';
+      allow list: if false;
+      allow create, update: if isAdminOwner() && configId == 'client' && isValidClientAppConfig(incoming());
+      allow delete: if isAdminOwner() && configId == 'client';
+    }
+
+    // --- INVITE-ONLY BETA EMAIL ALLOWLIST (SELF-GET ONLY, ANTI-ENUMERATION) ---
+    match /allowedEmails/{emailId} {
+      allow get: if isAdminOwner() || (hasVerifiedEmail() && request.auth.token.email.lower() == emailId);
+      allow list: if isAdminOwner();
+      allow create, update: if isAdminOwner() && isValidAllowedEmail(incoming());
+      allow delete: if isAdminOwner();
     }
   }
 }

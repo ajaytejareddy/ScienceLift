@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FitnessCenter
@@ -111,7 +112,9 @@ fun ProfileSettingsScreen(
     onOpenExerciseGuide: (String, String) -> Unit = { _, _ -> },
     onFeedback: (String) -> Unit,
     onSignOut: () -> Unit,
-    isDemoMode: Boolean = false
+    isDemoMode: Boolean = false,
+    isOwnerAdmin: Boolean = false,
+    onOpenOwnerAdmin: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -516,6 +519,33 @@ fun ProfileSettingsScreen(
                             Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Create New")
+                        }
+                    }
+                }
+            }
+
+            if (isOwnerAdmin && !isDemoMode) {
+                item {
+                    SettingsSectionCard(
+                        title = "Beta Access & Update Admin",
+                        icon = Icons.Default.AdminPanelSettings
+                    ) {
+                        Text(
+                            "Add or pause friend emails and control minimum app version updates directly from here without opening Firebase Console.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onOpenOwnerAdmin,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_owner_admin_button")
+                        ) {
+                            Icon(Icons.Default.AdminPanelSettings, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Manage Allowlist & Updates", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

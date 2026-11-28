@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FitnessCenter
@@ -61,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.AccessGateState
 import com.example.data.ActiveWorkoutDraftStore
+import com.example.data.AppAccessAndUpdateManager
 import com.example.data.DayTemplate
 import com.example.data.ExerciseDefinition
 import com.example.data.ExportService
@@ -71,17 +76,23 @@ import com.example.data.PreferencesRepository
 import com.example.data.SocialVisibility
 import com.example.data.StarterCatalog
 import com.example.data.UnitSystem
+import com.example.data.UpdateStatus
 import com.example.data.configureAppCheck
 import com.example.data.currentWeekKey
 import com.example.data.signOutUser
+import com.example.ui.AccessVerificationLoadingScreen
 import com.example.ui.ActiveWorkoutScreen
 import com.example.ui.AiCoachScreen
 import com.example.ui.AuthScreen
 import com.example.ui.DashboardScreen
 import com.example.ui.ExerciseFormGuideScreen
+import com.example.ui.ForceUpdateScreen
 import com.example.ui.FriendsSocialScreen
+import com.example.ui.InviteOnlyAccessScreen
+import com.example.ui.OwnerBetaAdminScreen
 import com.example.ui.ProfileSettingsScreen
 import com.example.ui.ProgressAnalyticsScreen
+import com.example.ui.SoftUpdateBanner
 import com.example.ui.WorkoutCompletedDialog
 import com.example.ui.WorkoutDetailScreen
 import com.example.ui.WorkoutScheduleScreen
@@ -139,12 +150,47 @@ private fun ScienceLiftAppRoot(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val accessUpdateManager = remember(context) { AppAccessAndUpdateManager(context) }
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isDemoMode by remember { mutableStateOf(false) }
     var justSignedOut by remember { mutableStateOf(false) }
     var authSessionVersion by rememberSaveable { mutableIntStateOf(0) }
+
+    var updateStatus by remember { mutableStateOf<UpdateStatus>(UpdateStatus.Checking) }
+    var isRecheckingUpdate by remember { mutableStateOf(false) }
+    var updateLaunchError by remember { mutableStateOf<String?>(null) }
+    var dismissedOptionalVersion by rememberSaveable { mutableIntStateOf(0) }
+
+    var accessGateState by remember { mutableStateOf<AccessGateState>(AccessGateState.Checking) }
+    var isRecheckingAccess by remember { mutableStateOf(false) }
+
+    fun triggerUpdateCheck() {
+        scope.launch {
+            isRecheckingUpdate = true
+            updateLaunchError = null
+            updateStatus = accessUpdateManager.checkClientUpdate()
+            isRecheckingUpdate = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        updateStatus = accessUpdateManager.checkClientUpdate()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    updateStatus = accessUpdateManager.checkClientUpdate()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     DisposableEffect(Unit) {
         var lastUid = Firebase.auth.currentUser?.uid
@@ -166,48 +212,176 @@ private fun ScienceLiftAppRoot(
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    if (currentUser == null && !isDemoMode) {
-        AuthScreen(
-            onAuthSuccess = {
-                isDemoMode = false
-                justSignedOut = false
-                currentUser = Firebase.auth.currentUser
+    LaunchedEffect(currentUser?.uid, currentUser?.email) {
+        val user = currentUser
+        if (user == null) {
+            accessGateState = AccessGateState.Checking
+        } else {
+            accessGateState = AccessGateState.Checking
+            accessGateState = accessUpdateManager.checkUserAllowlist(user, forceServer = false)
+        }
+    }
+
+    // Priority 1: Non-dismissible Force Update Gate (takes precedence over Auth, Demo, and Cloud UI)
+    val forcedUpdate = updateStatus as? UpdateStatus.ForceUpdate
+    if (forcedUpdate != null) {
+        ForceUpdateScreen(
+            currentVersionName = BuildConfig.VERSION_NAME,
+            config = forcedUpdate.config,
+            installSource = forcedUpdate.installSource,
+            isChecking = isRecheckingUpdate,
+            errorNote = updateLaunchError,
+            onUpdateNow = {
+                val opened = AppAccessAndUpdateManager.openUpdateDestination(
+                    context = context,
+                    config = forcedUpdate.config,
+                    installSource = forcedUpdate.installSource
+                )
+                updateLaunchError = if (opened) {
+                    null
+                } else {
+                    "Update link is not configured yet. Ask the app owner for the latest release."
+                }
             },
-            onContinueDemo = {
-                justSignedOut = false
-                isDemoMode = true
-            },
-            suppressAutoSignIn = justSignedOut
+            onRecheck = { triggerUpdateCheck() }
         )
-    } else {
-        val uid = currentUser?.uid ?: "demo_local"
-        val demoActive = currentUser == null && isDemoMode
-        key("${uid}_${demoActive}_${authSessionVersion}") {
-            AuthenticatedScienceLiftApp(
-                currentUid = uid,
-                isDemoMode = demoActive,
-                authSessionVersion = authSessionVersion,
-                onExitDemo = { isDemoMode = false },
-                onRequestSignOut = {
-                    if (demoActive) {
-                        ActiveWorkoutDraftStore.clear(context, "demo_local")
-                        NotificationHelper.cancelRestCompleteAlarm(context)
+        return
+    }
+
+    val optionalUpdate = updateStatus as? UpdateStatus.OptionalUpdate
+    val showSoftBanner = optionalUpdate != null &&
+        dismissedOptionalVersion != optionalUpdate.config.latestVersionCode
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (optionalUpdate != null) {
+            SoftUpdateBanner(
+                visible = showSoftBanner,
+                config = optionalUpdate.config,
+                installSource = optionalUpdate.installSource,
+                onUpdateNow = {
+                    AppAccessAndUpdateManager.openUpdateDestination(
+                        context = context,
+                        config = optionalUpdate.config,
+                        installSource = optionalUpdate.installSource
+                    )
+                },
+                onDismiss = {
+                    dismissedOptionalVersion = optionalUpdate.config.latestVersionCode
+                }
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(if (showSoftBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)
+        ) {
+            if (currentUser == null && !isDemoMode) {
+                AuthScreen(
+                    onAuthSuccess = {
                         isDemoMode = false
-                    } else {
-                        // Clear local state and ViewModels BEFORE signing out so active
-                        // Firestore listeners detach cleanly without PERMISSION_DENIED,
-                        // then transition straight to AuthScreen without blocking on IPC.
-                        ActiveWorkoutDraftStore.clear(context, uid)
-                        NotificationHelper.cancelRestCompleteAlarm(context)
-                        justSignedOut = true
-                        authSessionVersion += 1
-                        onClearViewModels()
-                        signOutUser(credentialManager, scope) {
-                            currentUser = null
+                        justSignedOut = false
+                        currentUser = Firebase.auth.currentUser
+                    },
+                    onContinueDemo = {
+                        justSignedOut = false
+                        isDemoMode = true
+                    },
+                    suppressAutoSignIn = justSignedOut
+                )
+            } else if (isDemoMode) {
+                key("demo_local_true_${authSessionVersion}") {
+                    AuthenticatedScienceLiftApp(
+                        currentUid = "demo_local",
+                        isDemoMode = true,
+                        authSessionVersion = authSessionVersion,
+                        onExitDemo = { isDemoMode = false },
+                        onRequestSignOut = {
+                            ActiveWorkoutDraftStore.clear(context, "demo_local")
+                            NotificationHelper.cancelRestCompleteAlarm(context)
+                            isDemoMode = false
+                        }
+                    )
+                }
+            } else {
+                val signedInUser = currentUser!!
+                when (val gate = accessGateState) {
+                    is AccessGateState.Checking -> {
+                        AccessVerificationLoadingScreen()
+                    }
+                    is AccessGateState.Denied,
+                    is AccessGateState.Error -> {
+                        val emailLabel = when (gate) {
+                            is AccessGateState.Denied -> gate.email
+                            is AccessGateState.Error -> gate.email
+                        }
+                        val errMsg = (gate as? AccessGateState.Error)?.message
+                        InviteOnlyAccessScreen(
+                            email = emailLabel.ifBlank { signedInUser.email.orEmpty() },
+                            isRechecking = isRecheckingAccess,
+                            errorMessage = errMsg,
+                            onTryDemoMode = {
+                                ActiveWorkoutDraftStore.clear(context, signedInUser.uid)
+                                NotificationHelper.cancelRestCompleteAlarm(context)
+                                justSignedOut = true
+                                isDemoMode = true
+                                authSessionVersion += 1
+                                onClearViewModels()
+                                signOutUser(credentialManager, scope) {
+                                    currentUser = null
+                                }
+                            },
+                            onRecheckAccess = {
+                                scope.launch {
+                                    isRecheckingAccess = true
+                                    accessGateState = accessUpdateManager.checkUserAllowlist(
+                                        signedInUser,
+                                        forceServer = true
+                                    )
+                                    isRecheckingAccess = false
+                                }
+                            },
+                            onSignOut = {
+                                ActiveWorkoutDraftStore.clear(context, signedInUser.uid)
+                                NotificationHelper.cancelRestCompleteAlarm(context)
+                                justSignedOut = true
+                                authSessionVersion += 1
+                                onClearViewModels()
+                                signOutUser(credentialManager, scope) {
+                                    currentUser = null
+                                }
+                            }
+                        )
+                    }
+                    is AccessGateState.Allowed -> {
+                        val uid = signedInUser.uid
+                        key("${uid}_false_${authSessionVersion}") {
+                            AuthenticatedScienceLiftApp(
+                                currentUid = uid,
+                                isDemoMode = false,
+                                isOwnerAdmin = gate.isAdmin,
+                                currentUserEmail = signedInUser.email.orEmpty(),
+                                authSessionVersion = authSessionVersion,
+                                onExitDemo = { isDemoMode = false },
+                                onRequestSignOut = {
+                                    // Clear local state and ViewModels BEFORE signing out so active
+                                    // Firestore listeners detach cleanly without PERMISSION_DENIED,
+                                    // then transition straight to AuthScreen without blocking on IPC.
+                                    ActiveWorkoutDraftStore.clear(context, uid)
+                                    NotificationHelper.cancelRestCompleteAlarm(context)
+                                    justSignedOut = true
+                                    authSessionVersion += 1
+                                    onClearViewModels()
+                                    signOutUser(credentialManager, scope) {
+                                        currentUser = null
+                                    }
+                                }
+                            )
                         }
                     }
                 }
-            )
+            }
         }
     }
 }
@@ -218,7 +392,9 @@ private fun AuthenticatedScienceLiftApp(
     isDemoMode: Boolean,
     authSessionVersion: Int,
     onExitDemo: () -> Unit,
-    onRequestSignOut: () -> Unit
+    onRequestSignOut: () -> Unit,
+    isOwnerAdmin: Boolean = false,
+    currentUserEmail: String = ""
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as Application
@@ -254,6 +430,7 @@ private fun AuthenticatedScienceLiftApp(
     val aiReviewError by trainingVm.aiReviewError.collectAsStateWithLifecycle()
     val coachChatState by trainingVm.coachChatState.collectAsStateWithLifecycle()
     val coachHistory by trainingVm.coachHistory.collectAsStateWithLifecycle()
+    val aiUsageQuota by trainingVm.aiUsageQuota.collectAsStateWithLifecycle()
 
     val friendsFeedState by socialVm.friendsFeedState.collectAsStateWithLifecycle()
     val communityFeedState by socialVm.communityFeedState.collectAsStateWithLifecycle()
@@ -277,6 +454,7 @@ private fun AuthenticatedScienceLiftApp(
     var showActiveWorkout by remember { mutableStateOf(false) }
     var pendingReplaceWorkoutDay by remember { mutableStateOf<DayTemplate?>(null) }
     var showAiCoach by remember { mutableStateOf(false) }
+    var showOwnerAdmin by remember { mutableStateOf(false) }
     var formGuideExerciseRef by remember { mutableStateOf<Pair<String, String>?>(null) }
     var resumeTick by remember { mutableIntStateOf(0) }
 
@@ -325,6 +503,7 @@ private fun AuthenticatedScienceLiftApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 resumeTick += 1
+                trainingVm.refreshDailyQuota()
                 trainingVm.refreshHealthConnect(showFeedback = false)
             }
         }
@@ -422,6 +601,15 @@ private fun AuthenticatedScienceLiftApp(
         return
     }
 
+    if (showOwnerAdmin && isOwnerAdmin && !isDemoMode) {
+        OwnerBetaAdminScreen(
+            currentAdminEmail = currentUserEmail,
+            onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onBack = { showOwnerAdmin = false }
+        )
+        return
+    }
+
     if (showAiCoach) {
         AiCoachScreen(
             reviews = aiReviews,
@@ -432,7 +620,10 @@ private fun AuthenticatedScienceLiftApp(
             onGenerateReview = trainingVm::generateAiProgressReview,
             onApplyRecommendation = trainingVm::applyAiRecommendation,
             onAskCoach = trainingVm::askAiCoach,
-            onBack = { showAiCoach = false }
+            onBack = { showAiCoach = false },
+            aiQuota = aiUsageQuota,
+            isDemoMode = isDemoMode,
+            onSwitchToGoogleSignIn = onExitDemo
         )
         return
     }
@@ -692,7 +883,9 @@ private fun AuthenticatedScienceLiftApp(
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },
                                 onSignOut = onRequestSignOut,
-                                isDemoMode = isDemoMode
+                                isDemoMode = isDemoMode,
+                                isOwnerAdmin = isOwnerAdmin,
+                                onOpenOwnerAdmin = { showOwnerAdmin = true }
                             )
                         }
                         }

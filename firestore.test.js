@@ -8,9 +8,18 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const OWNER_UID = "owner_uid_000";
+const OWNER_EMAIL = "admin@example.com";
 const ALICE_UID = "alice_uid_001";
+const ALICE_EMAIL = "alice@example.com";
 const BOB_UID = "bob_uid_002";
+const BOB_EMAIL = "bob@example.com";
 const CHARLIE_UID = "charlie_uid_003";
+const CHARLIE_EMAIL = "charlie@example.com";
+const STRANGER_UID = "stranger_uid_999";
+const STRANGER_EMAIL = "stranger@example.com";
+const REVOKED_UID = "revoked_uid_888";
+const REVOKED_EMAIL = "revoked@example.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -19,6 +28,21 @@ const emulatorPort = parseInt(emulatorPortStr, 10);
 
 function pastDate(msAgo = 5000) {
   return new Date(Date.now() - msAgo);
+}
+
+function authedDb(uid, email, emailVerified = true) {
+  return testEnv
+    .authenticatedContext(uid, { email, email_verified: emailVerified })
+    .firestore();
+}
+
+async function seedAllowlist(entries) {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const [email, payload] of Object.entries(entries)) {
+      await db.collection("allowedEmails").doc(email.toLowerCase()).set(payload);
+    }
+  });
 }
 
 before(async () => {
@@ -45,17 +69,118 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated users are denied across all collections", async () => {
+test("Unauthenticated users are denied across private/social collections but can read appConfig/client", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("appConfig").doc("client").set({
+      minVersionCode: 12,
+      latestVersionCode: 13,
+      latestVersionName: "1.3.5",
+      githubReleaseUrl: "https://github.com/example/ScienceLift/releases/latest",
+    });
+  });
+
   const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertSucceeds(unauth.collection("appConfig").doc("client").get());
+  await assertFails(unauth.collection("appConfig").get());
+  await assertFails(unauth.collection("appConfig").doc("client").set({ minVersionCode: 1 }));
+  await assertFails(unauth.collection("allowedEmails").doc(ALICE_EMAIL).get());
   await assertFails(unauth.collection("users").doc(ALICE_UID).get());
   await assertFails(unauth.collection("publicProfiles").doc(ALICE_UID).get());
   await assertFails(unauth.collection("friendCodes").doc("SL-ALICE").get());
   await assertFails(unauth.collection("socialPosts").where("visibility", "==", "COMMUNITY").get());
 });
 
-test("UserProfile: owner create/update works; cross-user, future timestamp, and shadow fields fail", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+test("Email allowlist: Firestore admin role works, non-allowlisted & revoked users are denied, anti-enumeration enforced", async () => {
+  await seedAllowlist({
+    [OWNER_EMAIL]: { enabled: true, role: "admin", note: "Owner" },
+    [ALICE_EMAIL]: {}, // Empty doc defaults to enabled = true, role = member
+    [REVOKED_EMAIL]: { enabled: false, role: "member", note: "Revoked beta tester" },
+  });
+
+  const owner = authedDb(OWNER_UID, OWNER_EMAIL);
+  const alice = authedDb(ALICE_UID, ALICE_EMAIL);
+  const stranger = authedDb(STRANGER_UID, STRANGER_EMAIL);
+  const revoked = authedDb(REVOKED_UID, REVOKED_EMAIL);
+  const now = pastDate(10000);
+
+  // Admin can manage allowedEmails and appConfig/client
+  await assertSucceeds(owner.collection("allowedEmails").doc(BOB_EMAIL).set({ enabled: true, role: "member", note: "Gym buddy" }));
+  await assertSucceeds(owner.collection("allowedEmails").get());
+  await assertSucceeds(
+    owner.collection("appConfig").doc("client").set({
+      minVersionCode: 12,
+      latestVersionCode: 12,
+      latestVersionName: "1.3.4",
+      githubReleaseUrl: "https://github.com/example/ScienceLift/releases/latest",
+    })
+  );
+
+  // Admin can write own profile
+  await assertSucceeds(
+    owner.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Admin Lifter",
+      friendCode: "SL-OWN1",
+      goal: "BUILD_MUSCLE",
+      activeProgramId: "prog_ulppl",
+      unitSystem: "LBS",
+      friendUids: [],
+      reminderEnabled: true,
+      reminderHour: 18,
+      reminderMinute: 0,
+      reminderDays: ["MON"],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Stranger can check ONLY their own email doc (non-existent), cannot read Alice's or list allowedEmails
+  await assertSucceeds(stranger.collection("allowedEmails").doc(STRANGER_EMAIL).get());
+  await assertFails(stranger.collection("allowedEmails").doc(ALICE_EMAIL).get());
+  await assertFails(stranger.collection("allowedEmails").get());
+  await assertFails(stranger.collection("allowedEmails").doc(STRANGER_EMAIL).set({ enabled: true }));
+
+  // Stranger and revoked users are denied across all cloud collections
+  const blockedProfile = {
+    userId: STRANGER_UID,
+    displayName: "Stranger",
+    friendCode: "SL-STR1",
+    goal: "LOSE_FAT",
+    activeProgramId: "prog_ulppl",
+    unitSystem: "LBS",
+    friendUids: [],
+    reminderEnabled: false,
+    reminderHour: 18,
+    reminderMinute: 0,
+    reminderDays: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertFails(stranger.collection("users").doc(STRANGER_UID).set(blockedProfile));
+  await assertFails(stranger.collection("publicProfiles").doc(OWNER_UID).get());
+  await assertFails(stranger.collection("friendCodes").doc("SL-OWN1").get());
+  await assertFails(stranger.collection("socialPosts").where("visibility", "==", "COMMUNITY").get());
+
+  await assertFails(
+    revoked.collection("users").doc(REVOKED_UID).set({ ...blockedProfile, userId: REVOKED_UID })
+  );
+
+  // Allowlisted non-admin (Alice) cannot enumerate allowedEmails, escalate role, or modify appConfig
+  await assertSucceeds(alice.collection("allowedEmails").doc(ALICE_EMAIL).get());
+  await assertFails(alice.collection("allowedEmails").doc(BOB_EMAIL).get());
+  await assertFails(alice.collection("allowedEmails").get());
+  await assertFails(alice.collection("allowedEmails").doc(ALICE_EMAIL).set({ enabled: true, role: "admin" }));
+  await assertFails(alice.collection("appConfig").doc("client").set({ minVersionCode: 1 }));
+});
+
+test("UserProfile: allowlisted owner create/update works; cross-user, future timestamp, and shadow fields fail", async () => {
+  await seedAllowlist({
+    [ALICE_EMAIL]: { enabled: true },
+    [BOB_EMAIL]: {},
+  });
+
+  const alice = authedDb(ALICE_UID, ALICE_EMAIL);
+  const bob = authedDb(BOB_UID, BOB_EMAIL);
   const now = pastDate(10000);
 
   const validProfile = {
@@ -116,11 +241,15 @@ test("UserProfile: owner create/update works; cross-user, future timestamp, and 
 });
 
 test("User subcollections (programs, exercises, workouts, insights): owner CRUD & list work; cross-user denied", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  await seedAllowlist({
+    [ALICE_EMAIL]: { enabled: true },
+    [BOB_EMAIL]: { enabled: true },
+  });
+
+  const alice = authedDb(ALICE_UID, ALICE_EMAIL);
+  const bob = authedDb(BOB_UID, BOB_EMAIL);
   const now = pastDate(8000);
 
-  // Program
   await assertSucceeds(
     alice.collection("users").doc(ALICE_UID).collection("programs").doc("prog_ulppl").set({
       userId: ALICE_UID,
@@ -136,7 +265,6 @@ test("User subcollections (programs, exercises, workouts, insights): owner CRUD 
   await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("programs").get());
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("programs").get());
 
-  // Exercise
   await assertSucceeds(
     alice.collection("users").doc(ALICE_UID).collection("exercises").doc("ex_squat").set({
       userId: ALICE_UID,
@@ -155,7 +283,6 @@ test("User subcollections (programs, exercises, workouts, insights): owner CRUD 
   );
   await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("exercises").get());
 
-  // Workout Session
   await assertSucceeds(
     alice.collection("users").doc(ALICE_UID).collection("workouts").doc("sess_01").set({
       userId: ALICE_UID,
@@ -177,7 +304,6 @@ test("User subcollections (programs, exercises, workouts, insights): owner CRUD 
   await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("workouts").get());
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("workouts").doc("sess_01").get());
 
-  // AI Insight
   await assertSucceeds(
     alice.collection("users").doc(ALICE_UID).collection("insights").doc("rev_01").set({
       userId: ALICE_UID,
@@ -192,9 +318,14 @@ test("User subcollections (programs, exercises, workouts, insights): owner CRUD 
   await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("insights").get());
 });
 
-test("PublicProfile & FriendCodes: get works for signed-in users, list denied, writes owner-only", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+test("PublicProfile & FriendCodes: get works for allowlisted users, list denied, writes owner-only", async () => {
+  await seedAllowlist({
+    [ALICE_EMAIL]: { enabled: true },
+    [BOB_EMAIL]: { enabled: true },
+  });
+
+  const alice = authedDb(ALICE_UID, ALICE_EMAIL);
+  const bob = authedDb(BOB_UID, BOB_EMAIL);
   const now = pastDate(5000);
 
   await assertSucceeds(
@@ -220,20 +351,23 @@ test("PublicProfile & FriendCodes: get works for signed-in users, list denied, w
     })
   );
 
-  // Bob can look up Alice's friend code & public profile by exact ID
   await assertSucceeds(bob.collection("friendCodes").doc("SL-7K4M").get());
   await assertSucceeds(bob.collection("publicProfiles").doc(ALICE_UID).get());
-
-  // Blanket list queries are blocked
   await assertFails(bob.collection("friendCodes").get());
   await assertFails(bob.collection("publicProfiles").get());
   await assertFails(bob.collection("publicProfiles").doc(ALICE_UID).update({ totalWorkouts: 999 }));
 });
 
 test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-kudos toggle works", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
-  const charlie = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  await seedAllowlist({
+    [ALICE_EMAIL]: { enabled: true },
+    [BOB_EMAIL]: { enabled: true },
+    [CHARLIE_EMAIL]: { enabled: true },
+  });
+
+  const alice = authedDb(ALICE_UID, ALICE_EMAIL);
+  const bob = authedDb(BOB_UID, BOB_EMAIL);
+  const charlie = authedDb(CHARLIE_UID, CHARLIE_EMAIL);
   const now = pastDate(8000);
 
   const friendsPost = {
@@ -256,13 +390,11 @@ test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-k
 
   await assertSucceeds(alice.collection("socialPosts").doc("post_1").set(friendsPost));
 
-  // Alice and Bob can query via audienceUids; unfiltered list fails
   await assertSucceeds(
     bob.collection("socialPosts").where("audienceUids", "array-contains", BOB_UID).get()
   );
   await assertFails(bob.collection("socialPosts").get());
 
-  // Charlie (not in audienceUids on FRIENDS post) cannot read or kudos
   await assertFails(charlie.collection("socialPosts").doc("post_1").get());
   await assertFails(
     charlie.collection("socialPosts").doc("post_1").update({
@@ -271,7 +403,6 @@ test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-k
     })
   );
 
-  // Bob (in audienceUids) can add his own kudos, cannot spoof Charlie's kudos
   await assertSucceeds(
     bob.collection("socialPosts").doc("post_1").update({
       kudosUids: [BOB_UID],
@@ -285,7 +416,6 @@ test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-k
     })
   );
 
-  // Charlie (not in audienceUids) cannot comment on a FRIENDS post, even with forged metadata
   await assertFails(
     charlie.collection("socialPosts").doc("post_1").collection("comments").doc("c_forged").set({
       authorId: CHARLIE_UID,
@@ -299,7 +429,6 @@ test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-k
     })
   );
 
-  // Bob cannot create a comment with visibility/audience that mismatches the parent post
   await assertFails(
     bob.collection("socialPosts").doc("post_1").collection("comments").doc("c_mismatch").set({
       authorId: BOB_UID,
@@ -313,7 +442,6 @@ test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-k
     })
   );
 
-  // Bob can add a comment matching the parent post and increment commentCount
   await assertSucceeds(
     bob.collection("socialPosts").doc("post_1").collection("comments").doc("c_1").set({
       authorId: BOB_UID,

@@ -63,3 +63,19 @@ data class WeeklyAnalyticsSnapshot(
     val exerciseOneRmHistory: Map<String, List<Pair<String, Double>>> = emptyMap(),
     val exerciseBestPrs: List<Triple<String, Double, String>> = emptyList()
 )
+
+data class AiUsageQuota(
+    val weeklyReviewsUsed: Int = 0,
+    val weeklyReviewLimit: Int = 2,
+    val dailyChatUsed: Int = 0,
+    val dailyChatLimit: Int = 10,
+    val workoutsLoggedCount: Int = 0,
+    val requiresSignIn: Boolean = false
+) {
+    val weeklyReviewsRemaining: Int get() = (weeklyReviewLimit - weeklyReviewsUsed).coerceAtLeast(0)
+    val dailyChatRemaining: Int get() = (dailyChatLimit - dailyChatUsed).coerceAtLeast(0)
+    val hasLoggedWorkouts: Boolean get() = workoutsLoggedCount > 0
+    val canGenerateReview: Boolean get() = !requiresSignIn && hasLoggedWorkouts && weeklyReviewsRemaining > 0
+    val canAskCoach: Boolean get() = !requiresSignIn && dailyChatRemaining > 0
+}
+

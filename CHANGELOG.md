@@ -4,6 +4,19 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.4] - Invite-Only Beta Access, Smart Update Gate & AI Coach Guardrails
+
+### Added & Improved
+- **Zero-PII Invite-Only Beta Allowlist:** Cloud sync and live Gemini AI features are now gated by an invite-only `allowedEmails` collection in Firestore (with zero personal emails stored in source code or rules). Uninvited visitors see an **Invite-Only Beta** screen where they can switch accounts, re-check access, or explore offline Demo Mode.
+- **In-App Owner Admin Panel:** Admin accounts (`role: "admin"` in Firestore) get a dedicated **Beta Access & Update Admin** section inside **Profile & Settings** to add, toggle, or remove invited emails and update remote client version settings directly from the app.
+- **Install-Source-Aware Version Update Gate:** Checks remote `appConfig/client` version rules on launch and resume—showing a mandatory update screen below `minVersionCode` and a dismissible update banner below `latestVersionCode`. Automatically routes **Google Play** installs to the Play Store listing and sideloaded builds to **GitHub Releases**.
+- **Fair AI Usage Guardrails:**
+  - Live Gemini AI Progress Reviews and AI Coach chat require an allowlisted Google Sign-In (Demo Mode shows a clean sign-in prompt instead of calling live AI).
+  - Adaptive Progress Reviews require at least 1 logged workout so Gemini analyzes real training data, capped at **2 reviews per 7 days** per account.
+  - AI Coach chat is capped at **10 questions per day** per account with a live remaining-questions counter.
+- **AI Recommendation Card Layout Fix:** Stacked exercise names and action badges above full-width prescription pills so long exercise titles and tempo cues stay clean and easy to scan.
+- **Expanded CI, Security Rules & UI Test Coverage:** Added unit, Compose UI E2E, and Firestore security rules tests covering role-based allowlist enforcement, install-source update routing, Demo Mode AI locks, and quota boundaries.
+
 ## [1.3.3] - Instant Sign-Out, Faster Health Sync & Coach Polish
 
 ### Fixed & Improved

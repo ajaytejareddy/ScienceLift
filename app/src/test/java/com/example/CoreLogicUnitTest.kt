@@ -1,16 +1,22 @@
 package com.example
 
 import com.example.data.ActivityType
+import com.example.data.AppAccessAndUpdatePolicy
+import com.example.data.ClientAppConfig
 import com.example.data.EffortLevel
 import com.example.data.ExportService
 import com.example.data.FitnessGoal
 import com.example.data.HealthMetricsSnapshot
+import com.example.data.InstallSource
 import com.example.data.LoggedExercise
 import com.example.data.LoggedSet
+import com.example.data.PreferencesRepository
 import com.example.data.UnitSystem
+import com.example.data.UpdateStatus
 import com.example.data.UserProfile
 import com.example.data.WorkoutSession
 import com.example.data.weekKeyForCalendar
+import com.example.viewmodel.AiUsageQuota
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -123,4 +129,135 @@ class CoreLogicUnitTest {
         assertTrue(contextStr.contains("Respiratory Rate"))
         assertFalse(HealthMetricsSnapshot().hasAnyMetric)
     }
+
+    @Test
+    fun `AI usage quota enforces sign-in, minimum workout, weekly review cap, and daily chat cap`() {
+        val demoQuota = AiUsageQuota(
+            weeklyReviewsUsed = 0,
+            dailyChatUsed = 0,
+            workoutsLoggedCount = 3,
+            requiresSignIn = true
+        )
+        assertFalse(demoQuota.canGenerateReview)
+        assertFalse(demoQuota.canAskCoach)
+
+        val noWorkoutQuota = AiUsageQuota(
+            weeklyReviewsUsed = 0,
+            dailyChatUsed = 0,
+            workoutsLoggedCount = 0,
+            requiresSignIn = false
+        )
+        assertFalse(noWorkoutQuota.canGenerateReview)
+        assertTrue(noWorkoutQuota.canAskCoach)
+
+        val readyQuota = AiUsageQuota(
+            weeklyReviewsUsed = 1,
+            weeklyReviewLimit = 2,
+            dailyChatUsed = 4,
+            dailyChatLimit = 10,
+            workoutsLoggedCount = 2,
+            requiresSignIn = false
+        )
+        assertTrue(readyQuota.canGenerateReview)
+        assertEquals(1, readyQuota.weeklyReviewsRemaining)
+        assertTrue(readyQuota.canAskCoach)
+        assertEquals(6, readyQuota.dailyChatRemaining)
+
+        val cappedQuota = AiUsageQuota(
+            weeklyReviewsUsed = 2,
+            weeklyReviewLimit = 2,
+            dailyChatUsed = 10,
+            dailyChatLimit = 10,
+            workoutsLoggedCount = 5,
+            requiresSignIn = false
+        )
+        assertFalse(cappedQuota.canGenerateReview)
+        assertEquals(0, cappedQuota.weeklyReviewsRemaining)
+        assertFalse(cappedQuota.canAskCoach)
+        assertEquals(0, cappedQuota.dailyChatRemaining)
+    }
+
+    @Test
+    fun `daily AI chat usage serializer parses valid and malformed entries safely`() {
+        val parsed = PreferencesRepository.parseDailyAiChatUsage("uid_123|2026-11-28|7")
+        assertEquals("uid_123", parsed.uid)
+        assertEquals("2026-11-28", parsed.dayKey)
+        assertEquals(7, parsed.count)
+
+        val malformed = PreferencesRepository.parseDailyAiChatUsage("broken_value")
+        assertEquals("", malformed.uid)
+        assertEquals(0, malformed.count)
+    }
+
+    @Test
+    fun `install source detection and update routing keep Play Store and GitHub channels isolated`() {
+        assertEquals(
+            InstallSource.PLAY_STORE,
+            AppAccessAndUpdatePolicy.detectInstallSource("com.android.vending")
+        )
+        assertEquals(
+            InstallSource.GITHUB_APK,
+            AppAccessAndUpdatePolicy.detectInstallSource("com.google.android.packageinstaller")
+        )
+        assertEquals(
+            InstallSource.GITHUB_APK,
+            AppAccessAndUpdatePolicy.detectInstallSource(null)
+        )
+
+        val config = ClientAppConfig(
+            minVersionCode = 12,
+            latestVersionCode = 14,
+            latestVersionName = "1.3.6",
+            githubReleaseUrl = "https://github.com/user/ScienceLift/releases/latest"
+        )
+
+        val playTargets = AppAccessAndUpdatePolicy.resolveUpdateLaunchTargets(
+            config = config,
+            installSource = InstallSource.PLAY_STORE,
+            packageName = "com.aistudio.sciencelift.kxpvqr"
+        )
+        assertEquals(2, playTargets.size)
+        assertTrue(playTargets[0].startsWith("market://details?id=com.aistudio.sciencelift.kxpvqr"))
+        assertTrue(playTargets[1].startsWith("https://play.google.com/store/apps/details?id="))
+        assertFalse("Play Store targets must never include GitHub URLs", playTargets.any { it.contains("github.com") })
+
+        val githubTargets = AppAccessAndUpdatePolicy.resolveUpdateLaunchTargets(
+            config = config,
+            installSource = InstallSource.GITHUB_APK,
+            packageName = "com.aistudio.sciencelift.kxpvqr"
+        )
+        assertEquals(listOf("https://github.com/user/ScienceLift/releases/latest"), githubTargets)
+    }
+
+    @Test
+    fun `update evaluator enforces strict minVersionCode block and optional latestVersionCode banner`() {
+        val config = ClientAppConfig(
+            minVersionCode = 12,
+            latestVersionCode = 14,
+            latestVersionName = "1.3.6"
+        )
+        assertTrue(
+            AppAccessAndUpdatePolicy.evaluateUpdateStatus(11, config, InstallSource.PLAY_STORE) is UpdateStatus.ForceUpdate
+        )
+        assertTrue(
+            AppAccessAndUpdatePolicy.evaluateUpdateStatus(12, config, InstallSource.GITHUB_APK) is UpdateStatus.OptionalUpdate
+        )
+        assertEquals(
+            UpdateStatus.UpToDate,
+            AppAccessAndUpdatePolicy.evaluateUpdateStatus(14, config, InstallSource.GITHUB_APK)
+        )
+        assertEquals(
+            UpdateStatus.UpToDate,
+            AppAccessAndUpdatePolicy.evaluateUpdateStatus(10, null, InstallSource.PLAY_STORE)
+        )
+
+        assertEquals("athlete@example.com", AppAccessAndUpdatePolicy.normalizeEmail("  Athlete@Example.com "))
+        assertTrue(AppAccessAndUpdatePolicy.isValidEmailAddress("friend.name@example.com"))
+        assertFalse(AppAccessAndUpdatePolicy.isValidEmailAddress("not-an-email"))
+        assertFalse(AppAccessAndUpdatePolicy.isValidEmailAddress("bad/path@example.com"))
+    }
 }
+
+
+
+

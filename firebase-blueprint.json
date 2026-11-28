@@ -166,6 +166,31 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
       "required": ["authorId", "authorName", "postAuthorId", "visibility", "audienceUids", "text", "createdAt", "updatedAt"]
+    },
+    "ClientAppConfig": {
+      "title": "ClientAppConfig",
+      "description": "Remote version gating and update destination configuration editable in Firebase Console.",
+      "type": "object",
+      "properties": {
+        "minVersionCode": { "type": "integer", "description": "Minimum supported Android versionCode; older builds are hard-blocked." },
+        "latestVersionCode": { "type": "integer", "description": "Latest published versionCode; builds below this show an optional update banner." },
+        "latestVersionName": { "type": "string", "description": "Human-readable latest release version (e.g. 1.3.4)." },
+        "releaseNotes": { "type": "string", "description": "Optional brief summary shown on update screens." },
+        "githubReleaseUrl": { "type": "string", "description": "GitHub Releases URL used for sideloaded APK installs." },
+        "playStoreUrl": { "type": "string", "description": "Optional Play Store listing URL override for Google Play installs." }
+      },
+      "required": []
+    },
+    "AllowedEmailEntry": {
+      "title": "AllowedEmailEntry",
+      "description": "Beta allowlist entry keyed by lowercase Google email address.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "Optional toggle (defaults to true when omitted)." },
+        "role": { "type": "string", "enum": ["member", "admin"], "description": "Optional role; set to 'admin' for owner access to manage allowlist and appConfig." },
+        "note": { "type": "string", "description": "Optional friend label or note." }
+      },
+      "required": []
     }
   },
   "firestore": {
@@ -204,6 +229,14 @@
     "/socialPosts/{postId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/SocialComment" },
       "description": "Comments on shared social posts."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ClientAppConfig" },
+      "description": "Remote client version gate and update channel links (document ID: client)."
+    },
+    "/allowedEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/AllowedEmailEntry" },
+      "description": "Invite-only beta email allowlist keyed by lowercase Google email address."
     }
   }
 }
