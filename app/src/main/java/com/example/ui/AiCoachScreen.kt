@@ -288,7 +288,8 @@ fun AiCoachScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .widthIn(max = 640.dp),
+                    .widthIn(max = 640.dp)
+                    .testTag("ai_coach_chat_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -312,11 +313,13 @@ fun AiCoachScreen(
                                     "How should I progress my Back Squat this week?",
                                     "Is my hamstring vs quad volume balanced?",
                                     "When should I schedule a deload week?"
-                                ).forEach { suggestion ->
+                                ).forEachIndexed { index, suggestion ->
                                     OutlinedButton(
                                         onClick = { onAskCoach(suggestion) },
                                         enabled = !isBusy,
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("ai_suggested_prompt_$index")
                                     ) {
                                         Text(suggestion, style = MaterialTheme.typography.bodySmall)
                                     }

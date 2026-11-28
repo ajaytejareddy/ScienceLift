@@ -46,7 +46,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
 class ScienceLiftUiE2eTest {
 
     @get:Rule
@@ -430,7 +430,13 @@ class ScienceLiftUiE2eTest {
         composeRule.onNodeWithText("Ask Coach").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("When should I schedule a deload week?")
+        composeRule.onNodeWithTag("ai_suggested_prompt_0")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("ai_suggested_prompt_2")
+            .assertExists()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("ai_coach_send_button")
             .assertIsDisplayed()
             .assertIsNotEnabled()
         assertFalse(asked)
