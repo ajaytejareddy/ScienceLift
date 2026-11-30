@@ -266,7 +266,11 @@ fun WorkoutDetailScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Image(
-                                                painter = painterResource(id = drawableForAnatomyKey(share.imageKey)),
+                                                painter = painterResource(
+                                                    id = drawableForAnatomyKey(
+                                                        share.muscle.ifBlank { share.imageKey }
+                                                    )
+                                                ),
                                                 contentDescription = "${share.muscle} anatomy",
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
@@ -340,7 +344,14 @@ fun WorkoutDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Image(
-                                painter = painterResource(id = drawableForAnatomyKey(rx.thumbnailKey)),
+                                painter = painterResource(
+                                    id = drawableForExercise(
+                                        exerciseId = rx.exerciseId,
+                                        exerciseName = rx.name,
+                                        primaryMuscle = rx.primaryMuscle,
+                                        fallbackKey = rx.thumbnailKey
+                                    )
+                                ),
                                 contentDescription = rx.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

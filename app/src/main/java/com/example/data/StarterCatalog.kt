@@ -8,11 +8,6 @@ data class WarmupSet(
     val cue: String
 )
 
-data class ExerciseFormGuideContent(
-    val proTip: String,
-    val steps: List<String>
-)
-
 object StarterCatalog {
 
     private const val PLAYLIST_UPPER = "PLT08gK1pZM86qjfuI5xqMLNy8aZ2YQhQQ"
@@ -51,11 +46,8 @@ object StarterCatalog {
         "Barbell", "Dumbbell", "Cable", "Machine", "Bodyweight", "Kettlebell"
     )
 
-    fun imageKeyForMuscle(muscle: String): String = when (muscle.lowercase()) {
-        "quadriceps", "hamstrings", "glutes", "calves" -> "lower"
-        "abs", "biceps", "triceps", "core" -> "core"
-        else -> "upper"
-    }
+    fun imageKeyForMuscle(muscle: String): String =
+        ExerciseFormGuides.anatomyKeyForMuscle(muscle)
 
     fun calculateWarmupSets(workingWeightLbs: Double): List<WarmupSet> {
         val base = workingWeightLbs.coerceAtLeast(45.0)
@@ -69,92 +61,52 @@ object StarterCatalog {
 
     fun defaultExercises(uid: String): List<ExerciseDefinition> = listOf(
         // Upper (Playlist: Upper — PLT08gK1pZM86qjfuI5xqMLNy8aZ2YQhQQ)
-        ExerciseDefinition("ex_incline_db_press", uid, "Low Incline Dumbbell Press", "Chest", listOf("Shoulders", "Triceps"), "Dumbbell", false, 120, "upper", false, "Set bench to 15-30 degrees; control the stretch.", videoUrl("kpzUeELReEA", PLAYLIST_UPPER)),
-        ExerciseDefinition("ex_pec_deck_fly", uid, "Pec-Deck Machine Fly", "Chest", listOf("Shoulders"), "Machine", false, 90, "upper", false, "Keep chest proud and pause 1s at peak contraction.", videoUrl("rnV3y1P7894", PLAYLIST_UPPER)),
-        ExerciseDefinition("ex_lat_pulldown", uid, "Lat Pulldowns", "Back", listOf("Biceps"), "Cable", false, 120, "upper", false, "Drive elbows down toward hips.", videoUrl("AvYZZhEl7Xk", PLAYLIST_UPPER)),
-        ExerciseDefinition("ex_half_kneeling_row", uid, "Half-Kneeling Cable Row", "Back", listOf("Biceps", "Shoulders"), "Cable", true, 90, "upper", false, "Keep torso square; pull elbow tight to side.", videoUrl("tTev-zsqR4A", PLAYLIST_UPPER)),
-        ExerciseDefinition("ex_rope_oh_tricep", uid, "Rope Overhead Tricep Extensions", "Triceps", emptyList(), "Cable", false, 90, "core", false, "Maximize long-head stretch behind head.", videoUrl("7yoTblFCUQM", PLAYLIST_PUSH)),
-        ExerciseDefinition("ex_db_preacher_curl", uid, "Dumbbell Preacher Curl", "Biceps", emptyList(), "Dumbbell", true, 90, "core", false, "Full controlled extension at the bottom.", videoUrl("02TvQZiVdic", PLAYLIST_UPPER)),
+        ExerciseDefinition("ex_incline_db_press", uid, "Low Incline Dumbbell Press", "Chest", listOf("Shoulders", "Triceps"), "Dumbbell", false, 120, "chest_upper", false, "Set bench to 15-30 degrees; control the stretch.", videoUrl("kpzUeELReEA", PLAYLIST_UPPER)),
+        ExerciseDefinition("ex_pec_deck_fly", uid, "Pec-Deck Machine Fly", "Chest", emptyList(), "Machine", false, 90, "chest_mid", false, "Keep chest proud and pause 1s at peak contraction.", videoUrl("rnV3y1P7894", PLAYLIST_UPPER)),
+        ExerciseDefinition("ex_lat_pulldown", uid, "Lat Pulldowns", "Back", listOf("Biceps", "Shoulders"), "Cable", false, 120, "upper_back", false, "Drive elbows down toward hips.", videoUrl("AvYZZhEl7Xk", PLAYLIST_UPPER)),
+        ExerciseDefinition("ex_half_kneeling_row", uid, "Half-Kneeling Cable Row", "Back", listOf("Biceps"), "Cable", true, 90, "lats", false, "Keep torso square; pull elbow tight to side.", videoUrl("tTev-zsqR4A", PLAYLIST_UPPER)),
+        ExerciseDefinition("ex_rope_oh_tricep", uid, "Rope Overhead Tricep Extensions", "Triceps", emptyList(), "Cable", false, 90, "triceps", false, "Maximize long-head stretch behind head.", videoUrl("7yoTblFCUQM", PLAYLIST_PUSH)),
+        ExerciseDefinition("ex_db_preacher_curl", uid, "Dumbbell Preacher Curl", "Biceps", listOf("Wrist Flexors"), "Dumbbell", true, 90, "biceps", false, "Full controlled extension at the bottom.", videoUrl("02TvQZiVdic", PLAYLIST_UPPER)),
         // Lower 1 (Playlist: Lower (Quad focused) — PLT08gK1pZM86soiZq8j5U936HhmczbVcx)
-        ExerciseDefinition("ex_back_squat", uid, "Barbell Back Squat", "Quadriceps", listOf("Glutes", "Abs"), "Barbell", false, 150, "lower", false, "Brace hard, track knees over toes to parallel+.", videoUrl("gUK9GKelUlk", PLAYLIST_LOWER_1)),
-        ExerciseDefinition("ex_barbell_deadlift", uid, "Barbell Deadlift", "Hamstrings", listOf("Glutes", "Back"), "Barbell", false, 180, "lower", false, "Pull slack out of the bar; push floor away.", videoUrl("JL1tJTEmxfw", PLAYLIST_LOWER_1)),
-        ExerciseDefinition("ex_walking_lunges", uid, "Walking Lunges (Quad Focused)", "Quadriceps", listOf("Glutes"), "Dumbbell", true, 120, "lower", false, "Shorter stride with upright torso for quad bias.", videoUrl("JB20RuTOaFc", PLAYLIST_LOWER_1)),
-        ExerciseDefinition("ex_seated_leg_ext", uid, "Seated Leg Extensions", "Quadriceps", emptyList(), "Machine", false, 120, "lower", false, "Lock hips into seat; squeeze quads at top.", videoUrl("nIalczfM8es", PLAYLIST_LOWER_1)),
-        ExerciseDefinition("ex_reverse_crunches", uid, "Reverse Crunches", "Abs", emptyList(), "Bodyweight", false, 60, "core", false, "Curl pelvis off bench; slow eccentric.", videoUrl("AzS8IpnELbc", PLAYLIST_LOWER_1)),
+        ExerciseDefinition("ex_back_squat", uid, "Barbell Back Squat", "Quadriceps", listOf("Glutes"), "Barbell", false, 150, "quads", false, "Brace hard, track knees over toes to parallel+.", videoUrl("gUK9GKelUlk", PLAYLIST_LOWER_1)),
+        ExerciseDefinition("ex_barbell_deadlift", uid, "Barbell Deadlift", "Glutes", listOf("Hamstrings"), "Barbell", false, 180, "glutes_lower", false, "Pull slack out of the bar; push floor away.", videoUrl("JL1tJTEmxfw", PLAYLIST_LOWER_1)),
+        ExerciseDefinition("ex_walking_lunges", uid, "Walking Lunges (Quad Focused)", "Quadriceps", listOf("Glutes"), "Dumbbell", true, 120, "quads", false, "Shorter stride with upright torso for quad bias.", videoUrl("JB20RuTOaFc", PLAYLIST_LOWER_1)),
+        ExerciseDefinition("ex_seated_leg_ext", uid, "Seated Leg Extensions", "Quadriceps", emptyList(), "Machine", false, 120, "quads_middle", false, "Lock hips into seat; squeeze quads at top.", videoUrl("nIalczfM8es", PLAYLIST_LOWER_1)),
+        ExerciseDefinition("ex_reverse_crunches", uid, "Reverse Crunches", "Abs", emptyList(), "Bodyweight", false, 60, "abs_lower", false, "Curl pelvis off bench; slow eccentric.", videoUrl("AzS8IpnELbc", PLAYLIST_LOWER_1)),
         // Push (Playlist: Push Day — PLT08gK1pZM86kljiLSqseih5mJmegsDT1)
-        ExerciseDefinition("ex_face_pulls", uid, "Standing Face Pulls", "Shoulders", listOf("Back"), "Cable", false, 90, "upper", false, "Lead with wrists and externally rotate at top.", videoUrl("02g7XtSRXug", PLAYLIST_PUSH)),
-        ExerciseDefinition("ex_seated_db_ohp", uid, "Seated Dumbbell Shoulder Press", "Shoulders", listOf("Triceps"), "Dumbbell", false, 120, "upper", false, "Slight scapular plane angle (~30 deg forward).", videoUrl("DPXG3BJvl8A", PLAYLIST_PUSH)),
-        ExerciseDefinition("ex_flat_db_press", uid, "Flat Dumbbell Press", "Chest", listOf("Triceps", "Shoulders"), "Dumbbell", false, 120, "upper", false, "Deep stretch with elbows at ~45 degrees.", videoUrl("g14dhC5KYBM", PLAYLIST_PUSH)),
-        ExerciseDefinition("ex_cable_lat_raise", uid, "Cable Lateral Raise", "Shoulders", emptyList(), "Cable", true, 60, "upper", false, "Set pulley to wrist height for constant tension.", videoUrl("1muit9qEctY", PLAYLIST_PUSH)),
-        ExerciseDefinition("ex_single_arm_oh_ext", uid, "Single Arm Overhead Rope Extensions", "Triceps", emptyList(), "Cable", true, 75, "core", false, "Keep upper arm fixed beside ear.", videoUrl("7yoTblFCUQM", PLAYLIST_PUSH)),
-        ExerciseDefinition("ex_dead_bug", uid, "Dead Bug", "Abs", emptyList(), "Bodyweight", false, 60, "core", false, "Keep lower back pressed flat against floor.", videoUrl("UJ7b8gYa2Es", PLAYLIST_PUSH)),
+        ExerciseDefinition("ex_face_pulls", uid, "Standing Face Pulls", "Back", listOf("Shoulders"), "Cable", false, 90, "upper_back", false, "Lead with wrists and externally rotate at top.", videoUrl("02g7XtSRXug", PLAYLIST_PUSH)),
+        ExerciseDefinition("ex_seated_db_ohp", uid, "Seated Dumbbell Shoulder Press", "Shoulders", listOf("Triceps"), "Dumbbell", false, 120, "front_delts", false, "Slight scapular plane angle (~30 deg forward).", videoUrl("DPXG3BJvl8A", PLAYLIST_PUSH)),
+        ExerciseDefinition("ex_flat_db_press", uid, "Flat Dumbbell Press", "Chest", listOf("Shoulders", "Triceps"), "Dumbbell", false, 120, "chest_mid", false, "Deep stretch with elbows at ~45 degrees.", videoUrl("g14dhC5KYBM", PLAYLIST_PUSH)),
+        ExerciseDefinition("ex_cable_lat_raise", uid, "Cable Lateral Raise", "Shoulders", emptyList(), "Cable", true, 60, "side_delts", false, "Set pulley to wrist height for constant tension.", videoUrl("1muit9qEctY", PLAYLIST_PUSH)),
+        ExerciseDefinition("ex_single_arm_oh_ext", uid, "Single Arm Overhead Rope Extensions", "Triceps", emptyList(), "Cable", true, 75, "triceps", false, "Keep upper arm fixed beside ear.", videoUrl("7yoTblFCUQM", PLAYLIST_PUSH)),
+        ExerciseDefinition("ex_dead_bug", uid, "Dead Bug", "Abs", emptyList(), "Bodyweight", false, 60, "abs_core", false, "Keep lower back pressed flat against floor.", videoUrl("UJ7b8gYa2Es", PLAYLIST_PUSH)),
         // Pull (Playlist: Pull Day — PLT08gK1pZM85afqjRcZoZOLfRRnx1HLbG)
-        ExerciseDefinition("ex_kneeling_1arm_lat", uid, "Kneeling One Arm Lat Pulldown", "Back", listOf("Biceps"), "Cable", true, 90, "upper", false, "Avoid letting your elbow flare out; keep it tight to your side.", videoUrl("PkA-D-Ld4tE", PLAYLIST_PULL)),
-        ExerciseDefinition("ex_barbell_row", uid, "Barbell Row (Lat Focused)", "Back", listOf("Biceps", "Shoulders"), "Barbell", false, 120, "upper", false, "Hinge 45 degrees and pull bar toward lower ribs.", videoUrl("tS5lKXxtNvE", PLAYLIST_PULL)),
-        ExerciseDefinition("ex_assisted_pullup", uid, "Machine Assisted Pull-Ups", "Back", listOf("Biceps"), "Machine", false, 120, "upper", false, "Full hang at bottom, chin cleanly over bar.", videoUrl("SyMSay4zrsA", PLAYLIST_PULL)),
-        ExerciseDefinition("ex_reverse_pec_deck", uid, "Reverse Pec Deck", "Shoulders", listOf("Back"), "Machine", false, 90, "upper", false, "Sweep arms wide to isolate rear delts.", "https://www.youtube.com/watch?v=jWOwdMdtAfk"),
-        ExerciseDefinition("ex_hammer_curls", uid, "Hammer Curls", "Biceps", emptyList(), "Dumbbell", false, 90, "core", false, "Neutral grip targeting brachialis and forearms.", videoUrl("OrGL-ymYREg", PLAYLIST_PULL)),
+        ExerciseDefinition("ex_kneeling_1arm_lat", uid, "Kneeling One Arm Lat Pulldown", "Back", listOf("Biceps"), "Cable", true, 90, "lats", false, "Avoid letting your elbow flare out; keep it tight to your side.", videoUrl("PkA-D-Ld4tE", PLAYLIST_PULL)),
+        ExerciseDefinition("ex_barbell_row", uid, "Barbell Row (Lat Focused)", "Back", listOf("Biceps"), "Barbell", false, 120, "lats", false, "Hinge 45 degrees and pull bar toward lower ribs.", videoUrl("tS5lKXxtNvE", PLAYLIST_PULL)),
+        ExerciseDefinition("ex_inverted_row", uid, "Inverted Row", "Back", listOf("Biceps", "Shoulders"), "Bodyweight", false, 120, "upper_back", false, "Keep body rigid; pull chest toward bar.", videoUrl("SyMSay4zrsA", PLAYLIST_PULL)),
+        ExerciseDefinition("ex_assisted_pullup", uid, "Machine Assisted Pull-Ups", "Back", listOf("Biceps"), "Machine", false, 120, "lats", false, "Full hang at bottom, chin cleanly over bar.", videoUrl("SyMSay4zrsA", PLAYLIST_PULL)),
+        ExerciseDefinition("ex_reverse_pec_deck", uid, "Reverse Pec Deck", "Shoulders", emptyList(), "Machine", false, 90, "rear_delts", false, "Sweep arms wide to isolate rear delts.", "https://www.youtube.com/watch?v=jWOwdMdtAfk"),
+        ExerciseDefinition("ex_hammer_curls", uid, "Hammer Curls", "Biceps", emptyList(), "Dumbbell", false, 90, "brachialis", false, "Neutral grip targeting brachialis and forearms.", videoUrl("OrGL-ymYREg", PLAYLIST_PULL)),
         // Lower 2 (Playlist: Lower 2(Hamstring + Glutes) — PLT08gK1pZM87eAc1fLlkwugsVgDAbz4bh)
-        ExerciseDefinition("ex_goblet_squat", uid, "Heel Elevated Goblet Squat", "Quadriceps", listOf("Glutes"), "Dumbbell", false, 120, "lower", false, "Elevate heels on plates for deep knee flexion.", videoUrl("l9crMLuT4II", PLAYLIST_LOWER_2)),
-        ExerciseDefinition("ex_barbell_rdl", uid, "Barbell Romanian Deadlift", "Hamstrings", listOf("Glutes", "Back"), "Barbell", false, 150, "lower", false, "Push hips back with soft knees; feel hamstring stretch.", videoUrl("Q-2telZDPRw", PLAYLIST_LOWER_2)),
-        ExerciseDefinition("ex_reverse_lunges", uid, "Reverse Lunges (Knee Friendly)", "Glutes", listOf("Quadriceps"), "Dumbbell", true, 120, "lower", false, "Step straight back with vertical front shin.", videoUrl("AUEGDvCrQJA", PLAYLIST_LOWER_2)),
-        ExerciseDefinition("ex_seated_leg_curl", uid, "Seated Leg Curls", "Hamstrings", emptyList(), "Machine", false, 90, "lower", false, "Seated hip flexion maximizes hamstring stretch hypertrophy.", videoUrl("81umRgyxIAU", PLAYLIST_LOWER_2)),
-        ExerciseDefinition("ex_calf_raises", uid, "Leg Press Calf Raises", "Calves", emptyList(), "Machine", false, 75, "lower", false, "Pause 2 seconds in the full bottom stretch.", videoUrl("s8yUXsZrgE0", PLAYLIST_LOWER_2)),
-        ExerciseDefinition("ex_decline_situps", uid, "Decline Weighted Sit Ups", "Abs", emptyList(), "Bodyweight", false, 75, "core", false, "Round thoracic spine smoothly on ascent.", videoUrl("xfNAzPwNRqw", PLAYLIST_LOWER_2))
+        ExerciseDefinition("ex_goblet_squat", uid, "Heel Elevated Goblet Squat", "Quadriceps", listOf("Glutes"), "Dumbbell", false, 120, "quads", false, "Elevate heels on plates for deep knee flexion.", videoUrl("l9crMLuT4II", PLAYLIST_LOWER_2)),
+        ExerciseDefinition("ex_barbell_rdl", uid, "Barbell Romanian Deadlift", "Hamstrings", listOf("Glutes"), "Barbell", false, 150, "hamstrings", false, "Push hips back with soft knees; feel hamstring stretch.", videoUrl("Q-2telZDPRw", PLAYLIST_LOWER_2)),
+        ExerciseDefinition("ex_reverse_lunges", uid, "Reverse Lunges (Knee Friendly)", "Glutes", emptyList(), "Dumbbell", true, 120, "glutes_lower", false, "Step straight back with vertical front shin.", videoUrl("AUEGDvCrQJA", PLAYLIST_LOWER_2)),
+        ExerciseDefinition("ex_seated_leg_curl", uid, "Seated Leg Curls", "Hamstrings", emptyList(), "Machine", false, 90, "hamstrings", false, "Seated hip flexion maximizes hamstring stretch hypertrophy.", videoUrl("81umRgyxIAU", PLAYLIST_LOWER_2)),
+        ExerciseDefinition("ex_calf_raises", uid, "Leg Press Calf Raises", "Calves", emptyList(), "Machine", false, 75, "calves", false, "Pause 2 seconds in the full bottom stretch.", videoUrl("s8yUXsZrgE0", PLAYLIST_LOWER_2)),
+        ExerciseDefinition("ex_decline_situps", uid, "Decline Weighted Sit Ups", "Abs", emptyList(), "Bodyweight", false, 75, "abs_upper", false, "Round thoracic spine smoothly on ascent.", videoUrl("xfNAzPwNRqw", PLAYLIST_LOWER_2))
     )
 
     fun defaultYoutubeUrlFor(exerciseId: String, exerciseName: String): String {
         val defaults = defaultExercises("lookup")
+        val normName = ExerciseFormGuides.normalizeName(exerciseName)
         return defaults.firstOrNull {
-            it.id == exerciseId || it.name.equals(exerciseName, ignoreCase = true)
+            (exerciseId.isNotBlank() && it.id == exerciseId) ||
+                (normName.isNotBlank() && ExerciseFormGuides.normalizeName(it.name) == normName)
         }?.youtubeUrl.orEmpty()
     }
 
-    fun formGuideFor(exercise: ExerciseDefinition): ExerciseFormGuideContent {
-        return when (exercise.id) {
-            "ex_kneeling_1arm_lat" -> ExerciseFormGuideContent(
-                proTip = "Avoid letting your elbow flare out to the side as you pull. Instead, to best engage the lats, keep your elbow tight to the side of your body.",
-                steps = listOf(
-                    "Set up a pulley with a handle attachment and move it 2-3 notches down from the top position. Grab a mat and place it a few feet away from the pulley. Grab the handle with your left hand and take a half-kneeling stance with your right leg planted forward and left leg back. Position yourself so that when your arm is straight, it makes roughly a 45 degree angle in front of your body with the cable in line with your forearm.",
-                    "Brace your core and then pull your elbow down to your side, keeping it as close to your body as possible. Think about driving the elbow down and in towards your spine at the end position. Hold this briefly, and then let your arm move back to the starting position and repeat. Complete one side before switching your setup to work the other side."
-                )
-            )
-            "ex_back_squat" -> ExerciseFormGuideContent(
-                proTip = "Keep mid-foot pressure balanced throughout the descent and drive your upper back into the bar as you stand up.",
-                steps = listOf(
-                    "Set the barbell at mid-chest height in the rack. Position the bar securely across your upper traps, take a deep 360-degree breath into your core, unrack cleanly, and take two deliberate steps back.",
-                    "Break simultaneously at the hips and knees while letting your knees track over your toes. Descend with control until your hip crease reaches at least parallel.",
-                    "Drive forcefully through the middle of your foot, maintaining a consistent torso angle until you lock out smoothly at the top."
-                )
-            )
-            "ex_barbell_deadlift" -> ExerciseFormGuideContent(
-                proTip = "Pull the slack out of the barbell and engage your lats before lifting so your hips don't shoot up early.",
-                steps = listOf(
-                    "Stand with feet hip-width apart and the barbell directly over mid-foot. Hinge at your hips to grip the bar just outside your shins without rolling it forward.",
-                    "Bring your shins to touch the bar, lift your chest, depress your shoulder blades to tighten your lats, and pull gentle upward tension into the bar.",
-                    "Push the floor away with your legs until the bar passes your knees, then drive your hips cleanly through to stand tall without hyperextending your lower back."
-                )
-            )
-            "ex_incline_db_press" -> ExerciseFormGuideContent(
-                proTip = "Keep the bench at a low 15–30° incline to bias the upper clavicular chest fibers without letting your front delts take over.",
-                steps = listOf(
-                    "Set an adjustable bench to 15–30 degrees. Plant your feet firmly, retract your shoulder blades into the pad, and press the dumbbells straight above your upper chest.",
-                    "Lower the dumbbells with a 2–3 second controlled eccentric, tucking your elbows roughly 45 degrees from your torso until you feel a deep chest stretch.",
-                    "Press smoothly up and slightly inward without clanking the dumbbells together at the top."
-                )
-            )
-            else -> ExerciseFormGuideContent(
-                proTip = exercise.notes.ifBlank {
-                    "Control a 2–3 second lowering phase, pause briefly in the lengthened position, and keep tension focused on your ${exercise.primaryMuscle.lowercase()}."
-                },
-                steps = listOf(
-                    "Set up your ${exercise.equipment.lowercase()} station securely and align your joints so the line of resistance matches your ${exercise.primaryMuscle.lowercase()} fibers.",
-                    "Brace your core, move smoothly through a full pain-free range of motion, and pause briefly at peak stretch or contraction without using momentum.",
-                    "Return to the starting position with a controlled eccentric and keep every rep consistent across your target rep range."
-                )
-            )
-        }
-    }
+    fun formGuideFor(exercise: ExerciseDefinition): ExerciseFormGuideContent =
+        ExerciseFormGuides.formGuideFor(exercise)
 
     fun defaultPrograms(uid: String): List<WorkoutProgram> = listOf(
         fiveDayUlpplProgram(uid),

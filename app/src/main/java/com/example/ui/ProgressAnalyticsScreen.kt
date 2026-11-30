@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.AnalyticsTimeframe
+import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
 import com.example.data.WorkoutSession
 import com.example.ui.theme.LocalScienceLiftColors
@@ -54,11 +56,16 @@ import java.util.Locale
 fun ProgressAnalyticsScreen(
     analytics: WeeklyAnalyticsSnapshot,
     workouts: List<WorkoutSession>,
+    selectedTimeframe: AnalyticsTimeframe = analytics.timeframe,
+    onSelectTimeframe: (AnalyticsTimeframe) -> Unit = {},
     unitSystem: UnitSystem,
     onShareSession: (WorkoutSession) -> Unit,
     onDeleteSession: (String) -> Unit
 ) {
     val ext = LocalScienceLiftColors.current
+    val filteredWorkouts = remember(workouts, selectedTimeframe) {
+        TrainingAnalyticsCalculator.filterSessions(workouts, selectedTimeframe)
+    }
     val exerciseNames = remember(analytics.exerciseOneRmHistory) {
         analytics.exerciseOneRmHistory.keys.sorted()
     }
@@ -76,16 +83,22 @@ fun ProgressAnalyticsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Column {
-                    Text(
-                        text = "Progress & Analytics",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Tap any chart point to inspect your progressive overload trends.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        Text(
+                            text = "Progress & Analytics",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Tap any chart point to inspect your progressive overload trends.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AnalyticsTimeframeSelector(
+                        selected = selectedTimeframe,
+                        onSelect = onSelectTimeframe
                     )
                 }
             }
@@ -119,8 +132,14 @@ fun ProgressAnalyticsScreen(
                 }
             }
 
-            // 2. Weekly Volume Tonnage Bar Chart
+            // 2. Training Tonnage Bar Chart
             item {
+                val tonnageTitle = when (analytics.timeframe) {
+                    AnalyticsTimeframe.WEEK -> "Weekly Training Tonnage"
+                    AnalyticsTimeframe.MONTH -> "Weekly Tonnage • This Month"
+                    AnalyticsTimeframe.SIX_MONTHS -> "Monthly Tonnage • Last 6 Months"
+                    AnalyticsTimeframe.YEAR -> "Monthly Tonnage • Last 12 Months"
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, ext.cardBorder),
@@ -128,7 +147,7 @@ fun ProgressAnalyticsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Weekly Training Tonnage", style = MaterialTheme.typography.titleMedium)
+                        Text(tonnageTitle, style = MaterialTheme.typography.titleMedium)
                         Text(
                             "Total weight lifted across completed strength sessions",
                             style = MaterialTheme.typography.bodySmall,
@@ -142,6 +161,7 @@ fun ProgressAnalyticsScreen(
 
             // 3. Muscle Group Volume Distribution
             item {
+                val isWeekly = analytics.timeframe == AnalyticsTimeframe.WEEK
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, ext.cardBorder),
@@ -149,29 +169,39 @@ fun ProgressAnalyticsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Hypertrophy Volume by Muscle", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Science-backed optimal range: 10–20 hard sets per muscle/week",
+                            text = if (isWeekly) "Hypertrophy Volume by Muscle" else "Avg Weekly Volume • ${analytics.timeframe.titleLabel}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (isWeekly) {
+                                "Science-backed optimal range: 10–20 hard sets per muscle/week"
+                            } else {
+                                "Avg effective sets per active week (optimal: 10–20 sets/wk)"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
-                        MuscleVolumeBreakdown(muscleSets = analytics.muscleWeeklySets)
+                        MuscleVolumeBreakdown(
+                            muscleSets = analytics.muscleWeeklySets,
+                            setsSuffix = if (isWeekly) "sets" else "sets/wk"
+                        )
                     }
                 }
             }
 
-            // 4. Exercise History Log
+            // 4. Exercise History Log (filtered to selected timeframe)
             item {
                 Text(
-                    text = "Workout History (${workouts.size})",
+                    text = "Workout History • ${selectedTimeframe.titleLabel} (${filteredWorkouts.size})",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
 
-            if (workouts.isEmpty()) {
+            if (filteredWorkouts.isEmpty()) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -180,7 +210,11 @@ fun ProgressAnalyticsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "No completed sessions yet. Start a workout from the Workout tab to begin building your history.",
+                            text = if (workouts.isEmpty()) {
+                                "No completed sessions yet. Start a workout from the Workout tab to begin building your history."
+                            } else {
+                                "No completed sessions logged in ${selectedTimeframe.titleLabel.lowercase(Locale.US)}. Try selecting a longer timeframe above."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(18.dp)
@@ -188,7 +222,7 @@ fun ProgressAnalyticsScreen(
                     }
                 }
             } else {
-                items(workouts, key = { it.id.ifBlank { it.title + it.durationSeconds } }) { session ->
+                items(filteredWorkouts, key = { it.id.ifBlank { it.title + it.durationSeconds } }) { session ->
                     var expanded by remember { mutableStateOf(false) }
                     val dateText = session.createdAt?.toDate()?.let { dateFmt.format(it) } ?: session.dayKey
                     Surface(

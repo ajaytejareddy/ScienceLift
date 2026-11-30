@@ -4,6 +4,19 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.4.2] - Draggable Weekly Schedule, Week History & Calendar Analytics
+
+### Added
+- **Hold-and-Drag Weekly Schedule Reordering:** Long-press and drag any day card on your weekly schedule to move or swap workouts and rest days moving forward (also accessible via **Move / Swap Day** in each day's 3-dot menu). Changes save automatically to your account in Firestore and keep workout reminders aligned.
+- **Week Switcher & Missed Workout Indicators:** Browse previous weeks directly from the Workout tab using the `<` and `>` week bar (with a one-tap **Back to This Week** button). Past unlogged training days now stand out in red (**Missed**), completed sessions appear in green (**Complete**), and rest days stay neutral unless you log active recovery.
+- **Calendar-Exact Analytics Timeframes (Week / Month / 6M / Year):** Switch between **Week**, **Month**, **6M**, and **Year** on both the Dashboard and Progress tabs using real calendar boundaries and schedule-aware workout targets, with your selection synced across both screens and remembered between sessions.
+
+### Improved & Fixed
+- **Accurate Past-Week Recovery Logging & Editing:** Logging cardio or mobility on a past week's Rest Day now saves to that exact week and date in Firestore. Tapping a logged Rest Day opens **Edit Recovery Activity** to update in place or delete the entry without creating duplicate records.
+- **Schedule-Aware Completion Matching:** Reordering your weekly schedule keeps completion badges locked to the workouts you actually logged, so moving a completed day never marks a Rest Day or an uncompleted workout as done.
+- **Dashboard Start Screen:** ScienceLift now opens directly on the **Dashboard** tab for an immediate overview of your readiness, adherence, and next session.
+- **Exercise Form Guides & Dialog Polish:** Hardened embedded YouTube playback with timeout and error recovery, aligned anatomical muscle diagrams and badges, upgraded Form Guide and Recovery Activity editors to focus-safe Material 3 dialogs, and fixed Offline Demo Mode sample dates to match real calendar days.
+
 ## [1.4.1] - Exercise Library Polish & Update Verification
 
 ### Improved

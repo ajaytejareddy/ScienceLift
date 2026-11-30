@@ -10,7 +10,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import com.example.data.ActivityType
+import com.example.data.AnalyticsTimeframe
 import com.example.data.ClientAppConfig
 import com.example.data.DayTemplate
 import com.example.data.EffortLevel
@@ -19,8 +21,10 @@ import com.example.data.FitnessGoal
 import com.example.data.HealthConnectUiState
 import com.example.data.InstallSource
 import com.example.data.LoggedSet
+import com.example.data.ORDERED_DAYS
 import com.example.data.ExercisePrescription
 import com.example.data.PublicProfile
+import com.example.data.StarterCatalog
 import com.example.data.UnitSystem
 import com.example.data.UserProfile
 import com.example.data.WorkoutProgram
@@ -29,10 +33,12 @@ import com.example.data.currentWeekKey
 import com.example.ui.ActiveWorkoutScreen
 import com.example.ui.AiCoachScreen
 import com.example.ui.DashboardScreen
+import com.example.ui.ExerciseFormGuideScreen
 import com.example.ui.ForceUpdateScreen
 import com.example.ui.FriendsSocialScreen
 import com.example.ui.InviteOnlyAccessScreen
 import com.example.ui.ProfileSettingsScreen
+import com.example.ui.ProgressAnalyticsScreen
 import com.example.ui.SoftUpdateBanner
 import com.example.ui.WorkoutScheduleScreen
 import com.example.ui.theme.ScienceLiftTheme
@@ -44,6 +50,7 @@ import com.example.viewmodel.LoggedExerciseDraft
 import com.example.viewmodel.WeeklyAnalyticsSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -280,7 +287,7 @@ class ScienceLiftUiE2eTest {
                     onSwitchProgram = {},
                     onCreateCustomProgram = { _, _, _ -> },
                     onDeleteCustomProgram = { deletedProgramId = it },
-                    onLogRestActivity = { _, _, _, _, _ -> },
+                    onLogRestActivity = { _, _, _, _, _, _, _, _ -> },
                     onOpenAiCoach = {}
                 )
             }
@@ -639,6 +646,362 @@ class ScienceLiftUiE2eTest {
         assertTrue(demoClicked)
         assertTrue(recheckClicked)
         assertTrue(signOutClicked)
+    }
+
+    @Test
+    fun `exercise form guide displays dedicated muscle anatomy badges, steps, history tab, and edit dialog`() {
+        var savedExercise: ExerciseDefinition? = null
+        val inclinePress = StarterCatalog.defaultExercises("test_uid")
+            .first { it.id == "ex_incline_db_press" }
+            .copy(youtubeUrl = "offline") // Avoid shadowed WebView infinite progress animation in headless Robolectric
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                ExerciseFormGuideScreen(
+                    exercise = inclinePress,
+                    workouts = emptyList(),
+                    unitSystem = UnitSystem.LBS,
+                    onSaveExercise = { savedExercise = it },
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify accurate muscle badges and steps render
+        composeRule.onNodeWithText("Muscle Groups").assertIsDisplayed()
+        composeRule.onNodeWithTag("muscle_badge_chest_upper").assertIsDisplayed()
+        composeRule.onNodeWithTag("muscle_badge_front_delts").assertIsDisplayed()
+        composeRule.onNodeWithTag("muscle_badge_triceps").assertIsDisplayed()
+        composeRule.onNodeWithText("Exercise Instructions").assertIsDisplayed()
+        composeRule.onNodeWithText("01").assertIsDisplayed()
+
+        // Verify switching to History tab renders empty state cleanly
+        composeRule.onNodeWithTag("tab_exercise_history").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No history logged yet").assertIsDisplayed()
+
+        // Verify Edit Form Guide dialog validates URLs and saves cleanly once valid/blank
+        composeRule.onNodeWithTag("edit_form_guide_video_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Edit Form Guide").assertIsDisplayed()
+        composeRule.onNodeWithTag("save_form_guide_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Please enter a valid https:// YouTube video or playlist URL.").assertIsDisplayed()
+        assertFalse("Invalid URL should block saving", savedExercise != null)
+
+        composeRule.onNodeWithTag("edit_form_guide_url_input").performTextClearance()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("save_form_guide_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue("Saving from Edit Form Guide dialog should invoke onSaveExercise", savedExercise != null)
+    }
+
+    @Test
+    fun `dashboard timeframe selector switches between week, month, 6 months, and year metrics`() {
+        var selectedTimeframe = AnalyticsTimeframe.MONTH
+        val monthSnapshot = WeeklyAnalyticsSnapshot(
+            timeframe = AnalyticsTimeframe.MONTH,
+            workoutsThisWeek = 2,
+            scheduledWorkoutsThisWeek = 5,
+            periodWorkoutsCompleted = 14,
+            periodWorkoutsTarget = 20,
+            periodActiveDays = 14,
+            periodVolumeLbs = 84_500.0,
+            periodPrs = 6,
+            muscleWeeklySets = mapOf("Chest" to 14, "Back" to 16)
+        )
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                DashboardScreen(
+                    profile = UserProfile(displayName = "Alex"),
+                    activeProgram = null,
+                    workouts = emptyList(),
+                    analytics = monthSnapshot,
+                    selectedTimeframe = selectedTimeframe,
+                    onSelectTimeframe = { selectedTimeframe = it },
+                    latestReview = null,
+                    unitSystem = UnitSystem.LBS,
+                    healthConnectState = HealthConnectUiState(),
+                    onConnectHealthConnect = {},
+                    onSyncHealthConnect = {},
+                    onInstallHealthConnect = {},
+                    onOpenHealthConnectSettings = {},
+                    onStartWorkoutDay = {},
+                    onOpenScheduleTab = {},
+                    onOpenProgressTab = {},
+                    onOpenAiCoach = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify ring shows period adherence (14/20 + MONTH label) and all 4 timeframe pills render
+        composeRule.onNodeWithText("14/20").assertIsDisplayed()
+        composeRule.onNodeWithText("MONTH").assertIsDisplayed()
+        composeRule.onNodeWithTag("timeframe_chip_WEEK").assertIsDisplayed()
+        composeRule.onNodeWithTag("timeframe_chip_MONTH").assertIsDisplayed()
+        composeRule.onNodeWithTag("timeframe_chip_SIX_MONTHS").assertIsDisplayed()
+        composeRule.onNodeWithTag("timeframe_chip_YEAR").assertIsDisplayed()
+
+        // Tap 6M and Year chips and verify callback updates
+        composeRule.onNodeWithTag("timeframe_chip_SIX_MONTHS").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AnalyticsTimeframe.SIX_MONTHS, selectedTimeframe)
+
+        composeRule.onNodeWithTag("timeframe_chip_YEAR").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AnalyticsTimeframe.YEAR, selectedTimeframe)
+
+        // Scroll to volume card and verify multi-week average wording
+        composeRule.onNodeWithTag("dashboard_list")
+            .performScrollToNode(hasText("Hypertrophy Volume • This Month"))
+        composeRule.onNodeWithText("Hypertrophy Volume • This Month").assertIsDisplayed()
+    }
+
+    @Test
+    fun `progress analytics screen displays timeframe selector and updates selected range`() {
+        var selectedTimeframe = AnalyticsTimeframe.SIX_MONTHS
+        val sixMonthSnapshot = WeeklyAnalyticsSnapshot(
+            timeframe = AnalyticsTimeframe.SIX_MONTHS,
+            periodWorkoutsCompleted = 42,
+            periodWorkoutsTarget = 131,
+            periodActiveDays = 42,
+            periodVolumeLbs = 310_000.0,
+            periodPrs = 12,
+            weeklyVolumeBars = listOf("Jun" to 45_000.0, "Jul" to 52_000.0),
+            muscleWeeklySets = mapOf("Quadriceps" to 12)
+        )
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                ProgressAnalyticsScreen(
+                    analytics = sixMonthSnapshot,
+                    workouts = emptyList(),
+                    selectedTimeframe = selectedTimeframe,
+                    onSelectTimeframe = { selectedTimeframe = it },
+                    unitSystem = UnitSystem.LBS,
+                    onShareSession = {},
+                    onDeleteSession = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("timeframe_chip_YEAR").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(AnalyticsTimeframe.YEAR, selectedTimeframe)
+    }
+
+    @Test
+    fun `workout schedule screen displays drag handles and swaps day schedules moving forward`() {
+        val baseProgram = StarterCatalog.fiveDayUlpplProgram("u_test")
+        val originalMonTitle = baseProgram.days.first { it.dayKey == "MON" }.title
+        val originalWedTitle = baseProgram.days.first { it.dayKey == "WED" }.title
+        var persistedDays: List<DayTemplate>? = null
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                WorkoutScheduleScreen(
+                    activeProgram = baseProgram,
+                    allPrograms = listOf(baseProgram),
+                    workouts = emptyList(),
+                    aiReviews = emptyList(),
+                    hasActiveDraft = false,
+                    onResumeActiveWorkout = {},
+                    onSelectDay = {},
+                    onStartDayWorkout = {},
+                    onSwitchProgram = {},
+                    onCreateCustomProgram = { _, _, _ -> },
+                    onReorderDays = { persistedDays = it },
+                    onLogRestActivity = { _, _, _, _, _, _, _, _ -> },
+                    onOpenAiCoach = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Hold & drag any day to reschedule moving forward").assertIsDisplayed()
+        composeRule.onNodeWithTag("drag_handle_mon", useUnmergedTree = true).assertIsDisplayed()
+
+        // Open MON options menu and swap MON with WED
+        composeRule.onNodeWithTag("day_options_mon").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("menu_swap_day_mon").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("swap_target_wed").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        val updated = persistedDays
+        assertNotNull("Expected onReorderDays callback after swapping days", updated)
+        assertEquals(ORDERED_DAYS, updated!!.map { it.dayKey })
+        assertEquals(originalWedTitle, updated.first { it.dayKey == "MON" }.title)
+        assertTrue(updated.first { it.dayKey == "MON" }.restDay)
+        assertEquals(originalMonTitle, updated.first { it.dayKey == "WED" }.title)
+        assertFalse(updated.first { it.dayKey == "WED" }.restDay)
+    }
+
+    @Test
+    fun `workout schedule screen shows missed red status for past unlogged workouts`() {
+        val baseProgram = StarterCatalog.fiveDayUlpplProgram("u_test")
+        val thisWeek = currentWeekKey()
+        val loggedTueLower = WorkoutSession(
+            id = "s_tue_1",
+            weekKey = thisWeek,
+            dayKey = "TUE",
+            title = "Lower 1",
+            activityType = ActivityType.STRENGTH.name
+        )
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                WorkoutScheduleScreen(
+                    activeProgram = baseProgram,
+                    allPrograms = listOf(baseProgram),
+                    workouts = listOf(loggedTueLower),
+                    aiReviews = emptyList(),
+                    hasActiveDraft = false,
+                    onResumeActiveWorkout = {},
+                    onSelectDay = {},
+                    onStartDayWorkout = {},
+                    onSwitchProgram = {},
+                    onCreateCustomProgram = { _, _, _ -> },
+                    onLogRestActivity = { _, _, _, _, _, _, _, _ -> },
+                    onOpenAiCoach = {},
+                    todayKeyOverride = "THU"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // MON (Upper) is past & unlogged -> Missed (red)
+        composeRule.onNodeWithTag("day_status_missed_mon", useUnmergedTree = true).assertIsDisplayed()
+        // TUE (Lower 1) was logged -> Complete (green)
+        composeRule.onNodeWithTag("day_status_complete_tue", useUnmergedTree = true).assertIsDisplayed()
+        // WED (Rest Day) and THU (Today) must NOT show Missed
+        composeRule.onNodeWithTag("day_status_missed_wed", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("day_status_missed_thu", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `workout schedule week switcher navigates to last week and displays missed red tiles`() {
+        val baseProgram = StarterCatalog.fiveDayUlpplProgram("u_test")
+        val lastWeekKey = com.example.data.ScheduleReorderHelper.weekKeyForOffset(-1)
+        val lastWeekUpper = WorkoutSession(
+            id = "s_prev_upper",
+            weekKey = lastWeekKey,
+            dayKey = "MON",
+            title = "Upper",
+            activityType = ActivityType.STRENGTH.name
+        )
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                WorkoutScheduleScreen(
+                    activeProgram = baseProgram,
+                    allPrograms = listOf(baseProgram),
+                    workouts = listOf(lastWeekUpper),
+                    aiReviews = emptyList(),
+                    hasActiveDraft = false,
+                    onResumeActiveWorkout = {},
+                    onSelectDay = {},
+                    onStartDayWorkout = {},
+                    onSwitchProgram = {},
+                    onCreateCustomProgram = { _, _, _ -> },
+                    onLogRestActivity = { _, _, _, _, _, _, _, _ -> },
+                    onOpenAiCoach = {},
+                    todayKeyOverride = "MON"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // On Monday in This Week, no missed red tiles exist yet
+        composeRule.onNodeWithTag("day_status_missed_tue", useUnmergedTree = true).assertDoesNotExist()
+
+        // Navigate back to Last Week
+        composeRule.onNodeWithTag("week_prev_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Last Week shows MON Upper as Complete (green) and TUE Lower 1 as Missed (red)
+        composeRule.onNodeWithText("Last Week").assertIsDisplayed()
+        composeRule.onNodeWithTag("day_status_complete_mon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("day_status_missed_tue", useUnmergedTree = true).assertIsDisplayed()
+
+        // Jump back to This Week
+        composeRule.onNodeWithTag("week_reset_today_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("This Week's Schedule").assertIsDisplayed()
+    }
+
+    @Test
+    fun `workout schedule logs rest activity to selected previous week and edits existing entry without duplicating`() {
+        val baseProgram = StarterCatalog.fiveDayUlpplProgram("u_test")
+        val lastWeekKey = com.example.data.ScheduleReorderHelper.weekKeyForOffset(-1)
+        val savedWorkoutsState = androidx.compose.runtime.mutableStateOf<List<WorkoutSession>>(emptyList())
+        var lastCapturedWeekKey: String? = null
+        var lastCapturedExistingId: String? = null
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                WorkoutScheduleScreen(
+                    activeProgram = baseProgram,
+                    allPrograms = listOf(baseProgram),
+                    workouts = savedWorkoutsState.value,
+                    aiReviews = emptyList(),
+                    hasActiveDraft = false,
+                    onResumeActiveWorkout = {},
+                    onSelectDay = {},
+                    onStartDayWorkout = {},
+                    onSwitchProgram = {},
+                    onCreateCustomProgram = { _, _, _ -> },
+                    onLogRestActivity = { dayKey, title, type, mins, notes, targetWeekKey, _, existingSessionId ->
+                        lastCapturedWeekKey = targetWeekKey
+                        lastCapturedExistingId = existingSessionId
+                        val session = WorkoutSession(
+                            id = existingSessionId ?: "rest_saved_1",
+                            dayKey = dayKey,
+                            weekKey = targetWeekKey,
+                            title = title,
+                            focusSubtitle = type.label,
+                            durationSeconds = mins * 60,
+                            activityType = type.name,
+                            notes = notes.ifBlank { null }
+                        )
+                        savedWorkoutsState.value = com.example.data.ScheduleReorderHelper.upsertSessionInList(savedWorkoutsState.value, session)
+                    },
+                    onOpenAiCoach = {},
+                    todayKeyOverride = "MON"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch to Last Week and tap WED (Rest Day)
+        composeRule.onNodeWithTag("week_prev_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("schedule_day_wed").performClick()
+        composeRule.waitForIdle()
+
+        // Log recovery activity -> must target Last Week, not This Week
+        composeRule.onNodeWithTag("save_rest_activity_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(lastWeekKey, lastCapturedWeekKey)
+        assertEquals(null, lastCapturedExistingId)
+        assertEquals(1, savedWorkoutsState.value.size)
+
+        // Tap WED again -> opens in Edit mode and updates existing record (still 1 record total!)
+        composeRule.onNodeWithTag("schedule_day_wed").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save Changes").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(lastWeekKey, lastCapturedWeekKey)
+        assertEquals("rest_saved_1", lastCapturedExistingId)
+        assertEquals("Editing existing rest activity must not duplicate records", 1, savedWorkoutsState.value.size)
     }
 }
 

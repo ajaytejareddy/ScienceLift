@@ -5,7 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -15,6 +17,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,8 +37,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -45,7 +50,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -57,26 +61,37 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffortLevel
 import com.example.data.ExerciseDefinition
 import com.example.data.ExportService
+import com.example.data.MuscleAnatomyBadge
 import com.example.data.StarterCatalog
 import com.example.data.UnitSystem
 import com.example.data.ValidatedYouTubeMedia
@@ -100,8 +115,8 @@ fun ExerciseFormGuideScreen(
 
     val context = LocalContext.current
     val ext = LocalScienceLiftColors.current
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Form Guide, 1 = History
-    var showEditVideoDialog by remember { mutableStateOf(false) }
+    var selectedTab by remember(exercise.id) { mutableIntStateOf(0) } // 0 = Form Guide, 1 = History
+    var showEditVideoDialog by remember(exercise.id) { mutableStateOf(false) }
 
     val effectiveUrl = remember(exercise.id, exercise.name, exercise.youtubeUrl) {
         if (exercise.youtubeUrl.isBlank() || StarterCatalog.isLegacyMismatchedPlaylistUrl(exercise.youtubeUrl)) {
@@ -312,26 +327,22 @@ fun ExerciseFormGuideScreen(
                 }
 
                 // 2. Muscle Groups Section (PRIMARY & SECONDARY anatomy cards)
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Muscle Groups",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            item {
-                                MuscleGroupBadgeCard(
-                                    muscleName = exercise.primaryMuscle,
-                                    isPrimary = true
-                                )
-                            }
-                            items(exercise.secondaryMuscles) { secMuscle ->
-                                MuscleGroupBadgeCard(
-                                    muscleName = secMuscle,
-                                    isPrimary = false
-                                )
+                if (guideContent.muscles.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "Muscle Groups",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                items(
+                                    items = guideContent.muscles,
+                                    key = { "${it.label}_${it.isPrimary}" }
+                                ) { badge ->
+                                    MuscleGroupBadgeCard(badge = badge)
+                                }
                             }
                         }
                     }
@@ -347,24 +358,26 @@ fun ExerciseFormGuideScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Lightbulb,
-                                contentDescription = "Form tip",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .size(22.dp)
-                            )
-                            Text(
-                                text = guideContent.proTip,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (guideContent.proTip.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lightbulb,
+                                    contentDescription = "Form tip",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(22.dp)
+                                )
+                                Text(
+                                    text = guideContent.proTip,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         guideContent.steps.forEachIndexed { idx, stepText ->
@@ -382,7 +395,7 @@ fun ExerciseFormGuideScreen(
                                 )
                                 Text(
                                     text = stepText,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -578,14 +591,42 @@ fun ExerciseFormGuideScreen(
 
     if (showEditVideoDialog) {
         var urlInput by remember(effectiveUrl) { mutableStateOf(effectiveUrl) }
-        var notesInput by remember(exercise.notes) { mutableStateOf(exercise.notes) }
+        var notesInput by remember(guideContent.proTip) { mutableStateOf(guideContent.proTip) }
         var validationError by remember { mutableStateOf<String?>(null) }
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showEditVideoDialog = false },
-            title = { Text("Edit Form Guide") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            val dialogFocusRequester = remember { FocusRequester() }
+            val focusManager = LocalFocusManager.current
+            LaunchedEffect(Unit) {
+                focusManager.clearFocus(force = true)
+                dialogFocusRequester.requestFocus()
+            }
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .widthIn(max = 520.dp)
+                    .focusRequester(dialogFocusRequester)
+                    .focusable()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "Edit Form Guide",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     OutlinedTextField(
                         value = urlInput,
                         onValueChange = {
@@ -595,7 +636,9 @@ fun ExerciseFormGuideScreen(
                         label = { Text("YouTube Video or Playlist URL") },
                         placeholder = { Text("https://youtu.be/... or youtube.com/playlist?list=...") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_form_guide_url_input")
                     )
                     if (validationError != null) {
                         Text(
@@ -608,29 +651,34 @@ fun ExerciseFormGuideScreen(
                         value = notesInput,
                         onValueChange = { notesInput = it.take(500) },
                         label = { Text("Coaching Tip / Form Cue") },
-                        minLines = 2,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth()
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_form_guide_notes_input")
                     )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = urlInput.trim()
-                        if (trimmed.isNotEmpty() && YouTubeUrlHelper.parseAndValidate(trimmed) == null) {
-                            validationError = "Please enter a valid https:// YouTube video or playlist URL."
-                        } else {
-                            onSaveExercise(exercise.copy(youtubeUrl = trimmed, notes = notesInput.trim()))
-                            showEditVideoDialog = false
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showEditVideoDialog = false }) { Text("Cancel") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val trimmed = urlInput.trim()
+                                if (trimmed.isNotEmpty() && YouTubeUrlHelper.parseAndValidate(trimmed) == null) {
+                                    validationError = "Please enter a valid https:// YouTube video or playlist URL."
+                                } else {
+                                    onSaveExercise(exercise.copy(youtubeUrl = trimmed, notes = notesInput.trim()))
+                                    showEditVideoDialog = false
+                                }
+                            },
+                            modifier = Modifier.testTag("save_form_guide_button")
+                        ) { Text("Save") }
                     }
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditVideoDialog = false }) { Text("Cancel") }
+                }
             }
-        )
+        }
     }
 }
 
@@ -673,38 +721,53 @@ private fun SegmentedGuidePill(
 
 @Composable
 private fun MuscleGroupBadgeCard(
-    muscleName: String,
-    isPrimary: Boolean
+    badge: MuscleAnatomyBadge
 ) {
+    val ext = LocalScienceLiftColors.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.width(96.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = Modifier
+            .width(102.dp)
+            .testTag("muscle_badge_${badge.anatomyKey}")
     ) {
-        Image(
-            painter = painterResource(id = drawableForAnatomyKey(StarterCatalog.imageKeyForMuscle(muscleName))),
-            contentDescription = "$muscleName muscle group",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(86.dp)
-                .clip(RoundedCornerShape(14.dp))
-        )
-        Text(
-            text = muscleName,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
         Surface(
-            color = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+            color = Color(0xFF1C222B),
+            border = BorderStroke(1.dp, ext.cardBorder),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.size(92.dp)
+        ) {
+            Image(
+                painter = painterResource(id = drawableForAnatomyKey(badge.anatomyKey)),
+                contentDescription = "${badge.label} muscle anatomy",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = badge.label,
+                style = MaterialTheme.typography.titleSmall.copy(lineHeight = 17.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Surface(
+            color = if (badge.isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
             shape = RoundedCornerShape(20.dp)
         ) {
             Text(
-                text = if (isPrimary) "PRIMARY" else "SECONDARY",
+                text = if (badge.isPrimary) "PRIMARY" else "SECONDARY",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (isPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (badge.isPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
             )
         }
@@ -714,106 +777,182 @@ private fun MuscleGroupBadgeCard(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun EmbeddedYouTubePlayer(media: ValidatedYouTubeMedia) {
+    val context = LocalContext.current
     val html = remember(media.embedUrl) { YouTubeUrlHelper.buildSafeEmbedHtml(media) }
-    var isLoading by remember(media.embedUrl) { mutableStateOf(true) }
+    var retryNonce by remember(media.embedUrl) { mutableIntStateOf(0) }
+    var isLoading by remember(media.embedUrl, retryNonce) { mutableStateOf(true) }
+    var rendererCrashed by remember(media.embedUrl, retryNonce) { mutableStateOf(false) }
+
+    LaunchedEffect(media.embedUrl, retryNonce) {
+        delay(4_000L)
+        isLoading = false
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    setBackgroundColor(android.graphics.Color.parseColor("#0B0F14"))
-                    isVerticalScrollBarEnabled = false
-                    isHorizontalScrollBarEnabled = false
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        loadWithOverviewMode = true
-                        useWideViewPort = true
-                        cacheMode = WebSettings.LOAD_DEFAULT
-                    }
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            isLoading = false
-                        }
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean {
-                            val reqUrl = request?.url?.toString() ?: return true
-                            // Allow HTTPS iframe subframes required by YouTube's internal player
-                            if (request.isForMainFrame == false) {
-                                return request.url?.scheme?.lowercase() != "https"
-                            }
-                            // For main-frame clicks (e.g., tapping YouTube logo / Watch on YouTube), open in YouTube app
-                            val parsed = YouTubeUrlHelper.parseAndValidate(reqUrl)
-                            if (parsed != null && !reqUrl.contains("/embed/")) {
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(parsed.openInYouTubeUrl))
-                                    )
-                                }
-                                return true
-                            }
-                            return !YouTubeUrlHelper.isAllowedYouTubeHost(reqUrl)
-                        }
-                    }
-                    tag = media.embedUrl
-                    loadDataWithBaseURL(
-                        YouTubeUrlHelper.APP_EMBED_ORIGIN,
-                        html,
-                        "text/html",
-                        "UTF-8",
-                        null
-                    )
-                }
-            },
-            update = { webView ->
-                if (webView.tag != media.embedUrl) {
-                    isLoading = true
-                    webView.tag = media.embedUrl
-                    webView.loadDataWithBaseURL(
-                        YouTubeUrlHelper.APP_EMBED_ORIGIN,
-                        html,
-                        "text/html",
-                        "UTF-8",
-                        null
-                    )
-                }
-            },
-            onRelease = { webView ->
-                webView.stopLoading()
-                webView.loadUrl("about:blank")
-                webView.onPause()
-                webView.destroy()
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        if (isLoading) {
-            Box(
+        if (rendererCrashed) {
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0B0F14)),
-                contentAlignment = Alignment.Center
+                    .background(Color(0xFF0B0F14))
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(32.dp)
+                Text(
+                    text = "Video player needs a quick reload",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { retryNonce += 1 },
+                        modifier = Modifier.testTag("retry_youtube_player_button")
+                    ) {
+                        Text("Reload Player")
+                    }
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(media.openInYouTubeUrl))
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("fallback_open_youtube_button")
+                    ) {
+                        Text("Open YouTube")
+                    }
+                }
+            }
+        } else {
+            key(media.embedUrl, retryNonce) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(android.graphics.Color.parseColor("#0B0F14"))
+                            isVerticalScrollBarEnabled = false
+                            isHorizontalScrollBarEnabled = false
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                mediaPlaybackRequiresUserGesture = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                loadWithOverviewMode = true
+                                useWideViewPort = true
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                            }
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    isLoading = false
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        isLoading = false
+                                    }
+                                }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?
+                                ): Boolean {
+                                    isLoading = false
+                                    rendererCrashed = true
+                                    return true
+                                }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val reqUrl = request?.url?.toString() ?: return true
+                                    // Allow HTTPS iframe subframes required by YouTube's internal player
+                                    if (request.isForMainFrame == false) {
+                                        return request.url?.scheme?.lowercase() != "https"
+                                    }
+                                    // For main-frame clicks (e.g., tapping YouTube logo / Watch on YouTube), open in YouTube app
+                                    val parsed = YouTubeUrlHelper.parseAndValidate(reqUrl)
+                                    if (parsed != null && !reqUrl.contains("/embed/")) {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(parsed.openInYouTubeUrl))
+                                            )
+                                        }
+                                        return true
+                                    }
+                                    return !YouTubeUrlHelper.isAllowedYouTubeHost(reqUrl)
+                                }
+                            }
+                            tag = media.embedUrl
+                            loadDataWithBaseURL(
+                                YouTubeUrlHelper.APP_EMBED_ORIGIN,
+                                html,
+                                "text/html",
+                                "UTF-8",
+                                null
+                            )
+                        }
+                    },
+                    update = { webView ->
+                        if (webView.tag != media.embedUrl) {
+                            isLoading = true
+                            webView.tag = media.embedUrl
+                            webView.loadDataWithBaseURL(
+                                YouTubeUrlHelper.APP_EMBED_ORIGIN,
+                                html,
+                                "text/html",
+                                "UTF-8",
+                                null
+                            )
+                        }
+                    },
+                    onRelease = { webView ->
+                        runCatching {
+                            webView.stopLoading()
+                            if (!rendererCrashed) {
+                                webView.loadUrl("about:blank")
+                            }
+                            webView.onPause()
+                            webView.destroy()
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0B0F14)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
         }
     }

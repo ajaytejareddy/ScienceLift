@@ -409,13 +409,20 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         session: WorkoutSession,
         newTotalWorkouts: Int,
         newTotalVolumeLbs: Double,
-        newStreakDays: Int
+        newStreakDays: Int,
+        createdAtMillis: Long? = null
     ): Result<String> {
         var path = "users/unknown/workouts"
         return try {
             val uid = requireUserId()
             val docId = "sess_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             path = "users/$uid/workouts/$docId"
+            val nowMillis = System.currentTimeMillis()
+            val createdAtValue: Any = if (createdAtMillis != null && createdAtMillis < nowMillis - 1000L) {
+                com.google.firebase.Timestamp(java.util.Date(createdAtMillis))
+            } else {
+                FieldValue.serverTimestamp()
+            }
             val payload = buildMap<String, Any?> {
                 put("userId", uid)
                 put("programId", session.programId.take(128))
@@ -429,7 +436,7 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
                 put("activityType", ActivityType.safeValueOf(session.activityType).name)
                 put("exercises", session.exercises.take(30).map { loggedExerciseToMap(it) })
                 put("notes", session.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000))
-                put("createdAt", FieldValue.serverTimestamp())
+                put("createdAt", createdAtValue)
                 put("updatedAt", FieldValue.serverTimestamp())
             }.filterValues { it != null }
 
@@ -453,6 +460,69 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateWorkoutSession(
+        existing: WorkoutSession,
+        updated: WorkoutSession
+    ): Result<String> {
+        var path = "users/unknown/workouts/${existing.id}"
+        return try {
+            val uid = requireUserId()
+            require(existing.id.isNotBlank()) { "Existing session ID required for update" }
+            path = "users/$uid/workouts/${existing.id}"
+            val workoutsCol = db.collection("users").document(uid).collection("workouts")
+            val safeTitle = updated.title.trim().ifBlank { "Active Recovery" }.take(100)
+            val safeSubtitle = updated.focusSubtitle.trim().take(100)
+            val safeDuration = updated.durationSeconds.coerceIn(0, 86400)
+            val safeNotes = updated.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000)
+            val safeType = ActivityType.safeValueOf(updated.activityType).name
+
+            if (existing.activityType == safeType) {
+                val updates = buildMap<String, Any?> {
+                    put("title", safeTitle)
+                    put("focusSubtitle", safeSubtitle)
+                    put("durationSeconds", safeDuration)
+                    put("notes", safeNotes)
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                workoutsCol.document(existing.id).update(updates).await()
+                Result.success(existing.id)
+            } else {
+                // Atomic replace when switching activityType (e.g. CARDIO <-> MOBILITY) to preserve zero duplicates & rules compliance
+                val newDocId = "sess_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                val preservedCreatedAt: Any = existing.createdAt?.takeIf {
+                    it.toDate().time <= System.currentTimeMillis()
+                } ?: FieldValue.serverTimestamp()
+                val payload = buildMap<String, Any?> {
+                    put("userId", uid)
+                    put("programId", existing.programId.take(128))
+                    put("dayKey", existing.dayKey.take(10))
+                    put("weekKey", existing.weekKey.take(16))
+                    put("title", safeTitle)
+                    put("focusSubtitle", safeSubtitle)
+                    put("durationSeconds", safeDuration)
+                    put("totalVolumeLbs", existing.totalVolumeLbs.coerceIn(0.0, 10_000_000.0))
+                    put("prCount", existing.prCount.coerceIn(0, 100))
+                    put("activityType", safeType)
+                    put("exercises", existing.exercises.take(30).map { loggedExerciseToMap(it) })
+                    put("notes", safeNotes)
+                    put("createdAt", preservedCreatedAt)
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }.filterValues { it != null }
+
+                val batch = db.batch()
+                batch.delete(workoutsCol.document(existing.id))
+                batch.set(workoutsCol.document(newDocId), payload)
+                batch.commit().await()
+                Result.success(newDocId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

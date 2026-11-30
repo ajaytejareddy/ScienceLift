@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ActiveWorkoutDraftStore
 import com.example.data.ActivityType
 import com.example.data.AiProgressReview
+import com.example.data.AnalyticsTimeframe
 import com.example.data.DayTemplate
 import com.example.data.EffortLevel
 import com.google.firebase.Firebase
@@ -30,6 +31,7 @@ import com.example.data.PreferencesRepository
 import com.example.data.ScienceLiftRepository
 import com.example.data.StarterCatalog
 import com.example.data.TargetMuscleShare
+import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
 import com.example.data.UserProfile
 import com.example.data.WorkoutProgram
@@ -159,6 +161,9 @@ class TrainingViewModel(
     val healthConnectAutoWrite: StateFlow<Boolean> = prefs.healthConnectAutoWriteWorkouts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
+    val analyticsTimeframe: StateFlow<AnalyticsTimeframe> = prefs.analyticsTimeframe
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AnalyticsTimeframe.WEEK)
+
     private val _healthConnectState = MutableStateFlow(
         HealthConnectUiState(availability = healthConnect.getAvailability())
     )
@@ -170,9 +175,13 @@ class TrainingViewModel(
         pList.firstOrNull { it.id == activeId } ?: pList.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    val analyticsState: StateFlow<WeeklyAnalyticsSnapshot> = combine(workoutsState, activeProgram) { wState, prog ->
+    val analyticsState: StateFlow<WeeklyAnalyticsSnapshot> = combine(
+        workoutsState,
+        activeProgram,
+        analyticsTimeframe
+    ) { wState, prog, timeframe ->
         val sessions = (wState as? UiState.Success)?.data ?: emptyList()
-        computeAnalytics(sessions, prog)
+        TrainingAnalyticsCalculator.compute(sessions, prog, timeframe)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WeeklyAnalyticsSnapshot())
 
     // Active Workout Session State
@@ -328,6 +337,10 @@ class TrainingViewModel(
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setAnalyticsTimeframe(timeframe: AnalyticsTimeframe) {
+        viewModelScope.launch { prefs.setAnalyticsTimeframe(timeframe) }
     }
 
     fun setRestTimerAlert(enabled: Boolean) {
@@ -597,6 +610,30 @@ class TrainingViewModel(
                 _statusMessage.value = "Updated ${updatedDay.title}"
             } else {
                 _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to update workout day"
+            }
+        }
+    }
+
+    fun reorderActiveProgramDays(reorderedDays: List<DayTemplate>) {
+        val current = activeProgram.value ?: return
+        if (reorderedDays.isEmpty()) return
+        val normalized = com.example.data.ScheduleReorderHelper.normalizeDays(reorderedDays)
+        val dayTitles = normalized.associate { it.dayKey to it.title }
+        if (isDemoMode) {
+            _demoPrograms.update { list ->
+                list.map { if (it.id == current.id) it.copy(days = normalized) else it }
+            }
+            NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
+            _statusMessage.value = "Schedule updated moving forward"
+            return
+        }
+        viewModelScope.launch {
+            val res = repo!!.saveProgram(current.copy(days = normalized), isNew = false)
+            if (res.isSuccess) {
+                NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
+                _statusMessage.value = "Schedule updated moving forward"
+            } else {
+                _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to save schedule order"
             }
         }
     }
@@ -1210,12 +1247,36 @@ class TrainingViewModel(
         return writeRes.isSuccess
     }
 
-    fun logRestDayActivity(dayKey: String, title: String, activityType: ActivityType, durationMinutes: Int, notes: String) {
+    fun logRestDayActivity(
+        dayKey: String,
+        title: String,
+        activityType: ActivityType,
+        durationMinutes: Int,
+        notes: String,
+        targetWeekKey: String = currentWeekKey(),
+        targetDateMillis: Long? = null,
+        existingSessionId: String? = null
+    ) {
         if (_isSavingWorkout.value) return
+        val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        val existingMatch = existingSessionId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { id -> existingSessions.firstOrNull { it.id == id } }
+        val resolvedWeekKey = existingMatch?.weekKey?.ifBlank { targetWeekKey } ?: targetWeekKey.ifBlank { currentWeekKey() }
+        val nowMillis = System.currentTimeMillis()
+        val safeDateMillis = targetDateMillis?.coerceAtMost(nowMillis)
+        val createdAtTs = existingMatch?.createdAt ?: if (safeDateMillis != null) {
+            Timestamp(Date(safeDateMillis))
+        } else {
+            Timestamp.now()
+        }
+
         val session = WorkoutSession(
-            programId = activeProgram.value?.id.orEmpty(),
+            id = existingMatch?.id.orEmpty(),
+            userId = existingMatch?.userId.orEmpty(),
+            programId = existingMatch?.programId?.ifBlank { activeProgram.value?.id.orEmpty() } ?: activeProgram.value?.id.orEmpty(),
             dayKey = dayKey,
-            weekKey = currentWeekKey(),
+            weekKey = resolvedWeekKey,
             title = title.trim().ifBlank { "Active Recovery" },
             focusSubtitle = activityType.label,
             durationSeconds = (durationMinutes * 60).coerceIn(60, 14400),
@@ -1223,42 +1284,65 @@ class TrainingViewModel(
             prCount = 0,
             activityType = activityType.name,
             exercises = emptyList(),
-            notes = notes.takeIf { it.isNotBlank() }
+            notes = notes.takeIf { it.isNotBlank() },
+            createdAt = createdAtTs,
+            updatedAt = Timestamp.now()
         )
         _isSavingWorkout.value = true
+
         if (isDemoMode) {
-            val saved = session.copy(
-                id = "demo_rest_${UUID.randomUUID().toString().take(8)}",
-                userId = "demo_local",
-                createdAt = Timestamp.now(),
-                updatedAt = Timestamp.now()
-            )
-            _demoWorkouts.update { listOf(saved) + it }
+            val saved = if (existingMatch != null) {
+                session.copy(id = existingMatch.id, userId = "demo_local", createdAt = createdAtTs, updatedAt = Timestamp.now())
+            } else {
+                session.copy(
+                    id = "demo_rest_${UUID.randomUUID().toString().take(8)}",
+                    userId = "demo_local",
+                    createdAt = createdAtTs,
+                    updatedAt = Timestamp.now()
+                )
+            }
+            _demoWorkouts.update { list ->
+                com.example.data.ScheduleReorderHelper.upsertSessionInList(list, saved)
+            }
             viewModelScope.launch {
                 try {
-                    val synced = tryWriteWorkoutToHealthConnect(saved)
-                    _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+                    if (existingMatch == null) {
+                        val synced = tryWriteWorkoutToHealthConnect(saved)
+                        _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+                    } else {
+                        _statusMessage.value = "Updated ${session.title}"
+                    }
                 } finally {
                     _isSavingWorkout.value = false
                 }
             }
             return
         }
-        val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
-        val projectedSessions = listOf(session.copy(createdAt = Timestamp.now())) + existingSessions
+
         viewModelScope.launch {
             try {
-                val res = repo!!.logWorkoutSession(
-                    session = session,
-                    newTotalWorkouts = projectedSessions.size,
-                    newTotalVolumeLbs = projectedSessions.sumOf { it.totalVolumeLbs },
-                    newStreakDays = countDistinctTrainingDays(projectedSessions).coerceAtLeast(1)
-                )
-                if (res.isSuccess) {
-                    val synced = tryWriteWorkoutToHealthConnect(session.copy(id = res.getOrThrow()))
-                    _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+                if (existingMatch != null) {
+                    val res = repo!!.updateWorkoutSession(existing = existingMatch, updated = session)
+                    _statusMessage.value = if (res.isSuccess) {
+                        "Updated ${session.title}"
+                    } else {
+                        res.exceptionOrNull()?.localizedMessage ?: "Failed to update activity"
+                    }
                 } else {
-                    _statusMessage.value = "Failed to log activity"
+                    val projectedSessions = listOf(session) + existingSessions
+                    val res = repo!!.logWorkoutSession(
+                        session = session,
+                        newTotalWorkouts = projectedSessions.size,
+                        newTotalVolumeLbs = projectedSessions.sumOf { it.totalVolumeLbs },
+                        newStreakDays = countDistinctTrainingDays(projectedSessions).coerceAtLeast(1),
+                        createdAtMillis = safeDateMillis
+                    )
+                    if (res.isSuccess) {
+                        val synced = tryWriteWorkoutToHealthConnect(session.copy(id = res.getOrThrow()))
+                        _statusMessage.value = if (synced) "Logged ${session.title} & synced to Health Connect!" else "Logged ${session.title}!"
+                    } else {
+                        _statusMessage.value = "Failed to log activity"
+                    }
                 }
             } finally {
                 _isSavingWorkout.value = false
@@ -1461,78 +1545,14 @@ class TrainingViewModel(
 
     // --- ANALYTICS COMPUTATION ---
 
-    private fun computeAnalytics(sessions: List<WorkoutSession>, prog: WorkoutProgram?): WeeklyAnalyticsSnapshot {
-        val thisWeek = currentWeekKey()
-        val thisWeekSessions = sessions.filter { it.weekKey == thisWeek }
-        val scheduledCount = prog?.days?.count { !it.restDay }?.coerceAtLeast(1) ?: 5
-        val totalVol = sessions.sumOf { it.totalVolumeLbs }
-        val totalPrs = sessions.sumOf { it.prCount }
+    private fun computeAnalytics(
+        sessions: List<WorkoutSession>,
+        prog: WorkoutProgram?,
+        timeframe: AnalyticsTimeframe = AnalyticsTimeframe.WEEK
+    ): WeeklyAnalyticsSnapshot = TrainingAnalyticsCalculator.compute(sessions, prog, timeframe)
 
-        // Weekly volume bars (last 6 weeks or sessions grouped by weekKey)
-        val byWeek = sessions.groupBy { it.weekKey }
-            .entries.sortedBy { it.key }
-            .takeLast(6)
-            .map { (wk, list) -> wk.substringAfter("-") to list.sumOf { it.totalVolumeLbs } }
-
-        // Muscle weekly effective sets (this week, fallback to latest 5 sessions if week is fresh)
-        val referenceSessions = if (thisWeekSessions.isNotEmpty()) thisWeekSessions else sessions.take(5)
-        val muscleSets = mutableMapOf<String, Int>()
-        referenceSessions.forEach { s ->
-            s.exercises.forEach { ex ->
-                val doneSets = ex.completedSetsCount()
-                if (ex.primaryMuscle.isNotBlank() && doneSets > 0) {
-                    muscleSets[ex.primaryMuscle] = (muscleSets[ex.primaryMuscle] ?: 0) + doneSets
-                }
-            }
-        }
-
-        // Exercise 1RM progression history
-        val dateFmt = SimpleDateFormat("M/d", Locale.US)
-        val oneRmMap = mutableMapOf<String, MutableList<Pair<String, Double>>>()
-        val bestPrMap = mutableMapOf<String, Pair<Double, String>>()
-        sessions.reversed().forEach { s ->
-            val label = s.createdAt?.toDate()?.let { dateFmt.format(it) } ?: s.dayKey
-            s.exercises.forEach { ex ->
-                val bestSet = ex.sets.filter { it.completed }.maxByOrNull { it.estimatedOneRm() }
-                    ?: ex.sets.maxByOrNull { it.estimatedOneRm() }
-                if (bestSet != null && bestSet.estimatedOneRm() > 0.0) {
-                    val est = bestSet.estimatedOneRm()
-                    oneRmMap.getOrPut(ex.name) { mutableListOf() }.add(label to est)
-                    val prevBest = bestPrMap[ex.name]
-                    if (prevBest == null || est > prevBest.first) {
-                        bestPrMap[ex.name] = est to "${bestSet.weightLbs.toInt()}×${bestSet.reps}"
-                    }
-                }
-            }
-        }
-
-        val bestPrList = bestPrMap.entries
-            .sortedByDescending { it.value.first }
-            .take(6)
-            .map { Triple(it.key, it.value.first, it.value.second) }
-
-        val distinctDays = countDistinctTrainingDays(sessions)
-
-        return WeeklyAnalyticsSnapshot(
-            workoutsThisWeek = thisWeekSessions.count { it.activityType == ActivityType.STRENGTH.name },
-            scheduledWorkoutsThisWeek = scheduledCount,
-            totalWorkoutsAllTime = sessions.size,
-            totalVolumeLbsAllTime = totalVol,
-            streakDays = distinctDays,
-            totalPrs = totalPrs,
-            weeklyVolumeBars = byWeek,
-            muscleWeeklySets = muscleSets,
-            exerciseOneRmHistory = oneRmMap,
-            exerciseBestPrs = bestPrList
-        )
-    }
-
-    private fun countDistinctTrainingDays(sessions: List<WorkoutSession>): Int {
-        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        return sessions.mapNotNull { s ->
-            s.createdAt?.toDate()?.let { dayFmt.format(it) }
-        }.distinct().size
-    }
+    private fun countDistinctTrainingDays(sessions: List<WorkoutSession>): Int =
+        TrainingAnalyticsCalculator.countDistinctTrainingDays(sessions)
 
     private fun recalculateMuscles(day: DayTemplate): DayTemplate {
         if (day.restDay || day.exercises.isEmpty()) return day.copy(targetMuscles = emptyList())
@@ -1553,11 +1573,6 @@ class TrainingViewModel(
     private fun buildDemoWorkouts(): List<WorkoutSession> {
         val now = System.currentTimeMillis()
         val oneDayMs = 24L * 60L * 60L * 1000L
-        val thisWeek = currentWeekKey()
-        val prevCal = Calendar.getInstance().apply {
-            add(Calendar.WEEK_OF_YEAR, -1)
-        }
-        val prevWeek = weekKeyForCalendar(prevCal)
 
         val lowerSets = listOf(
             LoggedExercise(
@@ -1674,13 +1689,29 @@ class TrainingViewModel(
             )
         )
 
+        val calOneDayAgo = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            timeInMillis = now - oneDayMs
+        }
+        val calTwoDaysAgo = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            timeInMillis = now - 2 * oneDayMs
+        }
+        val calEightDaysAgo = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            timeInMillis = now - 8 * oneDayMs
+        }
+
         return listOf(
             WorkoutSession(
-                id = "demo_tue_lower1",
+                id = "demo_recent_lower1",
                 userId = "demo_local",
                 programId = "prog_ulppl",
-                dayKey = "TUE",
-                weekKey = thisWeek,
+                dayKey = TrainingAnalyticsCalculator.calendarDayKey(calOneDayAgo),
+                weekKey = weekKeyForCalendar(calOneDayAgo),
                 title = "Lower 1",
                 focusSubtitle = "Quad Focused",
                 durationSeconds = 3240,
@@ -1688,15 +1719,15 @@ class TrainingViewModel(
                 prCount = 1,
                 activityType = ActivityType.STRENGTH.name,
                 exercises = lowerSets,
-                createdAt = Timestamp(Date(now - oneDayMs)),
-                updatedAt = Timestamp(Date(now - oneDayMs))
+                createdAt = Timestamp(Date(calOneDayAgo.timeInMillis)),
+                updatedAt = Timestamp(Date(calOneDayAgo.timeInMillis))
             ),
             WorkoutSession(
-                id = "demo_mon_upper",
+                id = "demo_recent_upper",
                 userId = "demo_local",
                 programId = "prog_ulppl",
-                dayKey = "MON",
-                weekKey = thisWeek,
+                dayKey = TrainingAnalyticsCalculator.calendarDayKey(calTwoDaysAgo),
+                weekKey = weekKeyForCalendar(calTwoDaysAgo),
                 title = "Upper",
                 focusSubtitle = "Strength & Hypertrophy",
                 durationSeconds = 2940,
@@ -1704,15 +1735,15 @@ class TrainingViewModel(
                 prCount = 1,
                 activityType = ActivityType.STRENGTH.name,
                 exercises = upperSets,
-                createdAt = Timestamp(Date(now - 2 * oneDayMs)),
-                updatedAt = Timestamp(Date(now - 2 * oneDayMs))
+                createdAt = Timestamp(Date(calTwoDaysAgo.timeInMillis)),
+                updatedAt = Timestamp(Date(calTwoDaysAgo.timeInMillis))
             ),
             WorkoutSession(
                 id = "demo_prev_week",
                 userId = "demo_local",
                 programId = "prog_ulppl",
-                dayKey = "TUE",
-                weekKey = prevWeek,
+                dayKey = TrainingAnalyticsCalculator.calendarDayKey(calEightDaysAgo),
+                weekKey = weekKeyForCalendar(calEightDaysAgo),
                 title = "Lower 1",
                 focusSubtitle = "Quad Focused",
                 durationSeconds = 3100,
@@ -1720,8 +1751,8 @@ class TrainingViewModel(
                 prCount = 0,
                 activityType = ActivityType.STRENGTH.name,
                 exercises = prevLowerSets,
-                createdAt = Timestamp(Date(now - 8 * oneDayMs)),
-                updatedAt = Timestamp(Date(now - 8 * oneDayMs))
+                createdAt = Timestamp(Date(calEightDaysAgo.timeInMillis)),
+                updatedAt = Timestamp(Date(calEightDaysAgo.timeInMillis))
             )
         )
     }

@@ -1,8 +1,10 @@
 package com.example
 
 import com.example.data.ActivityType
+import com.example.data.AnalyticsTimeframe
 import com.example.data.AppAccessAndUpdatePolicy
 import com.example.data.ClientAppConfig
+import com.example.data.DayTemplate
 import com.example.data.EffortLevel
 import com.example.data.ExportService
 import com.example.data.FitnessGoal
@@ -10,19 +12,28 @@ import com.example.data.HealthMetricsSnapshot
 import com.example.data.InstallSource
 import com.example.data.LoggedExercise
 import com.example.data.LoggedSet
+import com.example.data.ORDERED_DAYS
 import com.example.data.PreferencesRepository
+import com.example.data.ScheduleDayStatus
+import com.example.data.ScheduleDayStatusResolver
+import com.example.data.ScheduleReorderHelper
+import com.example.data.StarterCatalog
+import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
 import com.example.data.UpdateStatus
 import com.example.data.UserProfile
+import com.example.data.WorkoutProgram
 import com.example.data.WorkoutSession
 import com.example.data.weekKeyForCalendar
 import com.example.viewmodel.AiUsageQuota
+import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 class CoreLogicUnitTest {
@@ -270,6 +281,492 @@ class CoreLogicUnitTest {
         assertTrue(AppAccessAndUpdatePolicy.isValidEmailAddress("friend.name@example.com"))
         assertFalse(AppAccessAndUpdatePolicy.isValidEmailAddress("not-an-email"))
         assertFalse(AppAccessAndUpdatePolicy.isValidEmailAddress("bad/path@example.com"))
+    }
+
+    @Test
+    fun `every starter exercise has accurate form guide steps and dedicated anatomy badges`() {
+        val defaults = StarterCatalog.defaultExercises("test_uid")
+        assertTrue(defaults.size >= 29)
+
+        defaults.forEach { exercise ->
+            val guide = StarterCatalog.formGuideFor(exercise)
+            assertTrue("Missing primary muscle badge for ${exercise.name}", guide.muscles.any { it.isPrimary })
+            assertTrue("Missing form steps for ${exercise.name}", guide.steps.size >= 2)
+            assertFalse(
+                "Starter exercise ${exercise.name} should not fall back to generic template text",
+                guide.steps.first().startsWith("Set up your ")
+            )
+            assertTrue("Missing proTip for ${exercise.name}", guide.proTip.isNotBlank())
+        }
+
+        val incline = defaults.first { it.id == "ex_incline_db_press" }
+        val inclineGuide = StarterCatalog.formGuideFor(incline)
+        assertEquals("Upper Chest", inclineGuide.muscles.first().label)
+        assertEquals("chest_upper", inclineGuide.muscles.first().anatomyKey)
+        assertEquals(listOf("Front Delts", "Triceps"), inclineGuide.muscles.drop(1).map { it.label })
+
+        val ropeTricep = defaults.first { it.id == "ex_rope_oh_tricep" }
+        val ropeGuide = StarterCatalog.formGuideFor(ropeTricep)
+        assertEquals("Triceps", ropeGuide.muscles.first().label)
+        assertEquals("triceps", ropeGuide.muscles.first().anatomyKey)
+
+        val legExt = defaults.first { it.id == "ex_seated_leg_ext" }
+        val legExtGuide = StarterCatalog.formGuideFor(legExt)
+        assertEquals("quads_middle", legExtGuide.muscles.first().anatomyKey)
+
+        val rdl = defaults.first { it.id == "ex_barbell_rdl" }
+        val rdlGuide = StarterCatalog.formGuideFor(rdl)
+        assertEquals(1, rdlGuide.muscles.size)
+        assertEquals("Hamstrings", rdlGuide.muscles.first().label)
+        assertTrue(rdlGuide.muscles.first().isPrimary)
+
+        // Ensure no exercise has duplicate anatomy keys (keeps badge testTags unique)
+        defaults.forEach { exercise ->
+            val keys = StarterCatalog.formGuideFor(exercise).muscles.map { it.anatomyKey }
+            assertEquals("Duplicate anatomy keys in ${exercise.name}", keys.size, keys.distinct().size)
+        }
+
+        // All 20 anatomy keys resolve to distinct drawables
+        val all20Keys = listOf(
+            "chest_upper", "chest_mid", "front_delts", "side_delts", "rear_delts",
+            "upper_back", "lats", "wrist_flexors", "brachialis", "biceps", "triceps",
+            "abs_upper", "abs_lower", "abs_core", "quads_middle", "quads",
+            "hamstrings", "glutes_lower", "glutes", "calves"
+        )
+        val drawables = all20Keys.map { com.example.ui.drawableForAnatomyKey(it) }
+        assertEquals("All 20 anatomy keys should map to distinct drawables", 20, drawables.distinct().size)
+
+        // Punctuation variants still resolve both form guides and default YouTube URLs
+        val unhyphenatedPecDeck = StarterCatalog.defaultYoutubeUrlFor("", "Pec Deck Machine Fly")
+        assertTrue("Unhyphenated name should still resolve default YouTube URL", unhyphenatedPecDeck.contains("rnV3y1P7894"))
+
+        // Custom user coaching notes override built-in proTip while legacy short default notes upgrade cleanly
+        val customNoteExercise = incline.copy(notes = "Keep wrists stacked directly over elbows")
+        assertEquals("Keep wrists stacked directly over elbows", StarterCatalog.formGuideFor(customNoteExercise).proTip)
+    }
+
+    @Test
+    fun `analytics timeframe parser handles valid values and falls back safely to WEEK`() {
+        assertEquals(AnalyticsTimeframe.WEEK, AnalyticsTimeframe.safeValueOf("WEEK"))
+        assertEquals(AnalyticsTimeframe.MONTH, AnalyticsTimeframe.safeValueOf("MONTH"))
+        assertEquals(AnalyticsTimeframe.SIX_MONTHS, AnalyticsTimeframe.safeValueOf("SIX_MONTHS"))
+        assertEquals(AnalyticsTimeframe.YEAR, AnalyticsTimeframe.safeValueOf("YEAR"))
+        assertEquals(AnalyticsTimeframe.WEEK, AnalyticsTimeframe.safeValueOf("INVALID"))
+        assertEquals(AnalyticsTimeframe.WEEK, AnalyticsTimeframe.safeValueOf(null))
+        assertEquals(AnalyticsTimeframe.SIX_MONTHS, PreferencesRepository.parseAnalyticsTimeframe("SIX_MONTHS"))
+        assertEquals(AnalyticsTimeframe.WEEK, PreferencesRepository.parseAnalyticsTimeframe("bogus"))
+    }
+
+    @Test
+    fun `analytics calculator accurately filters and aggregates week, month, 6 month, and year windows`() {
+        // Anchor date: Wednesday, Nov 25, 2026 12:00 UTC
+        val nowCal = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            set(2026, Calendar.NOVEMBER, 25, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val nowMillis = nowCal.timeInMillis
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        fun makeSession(
+            id: String,
+            daysAgo: Int,
+            muscle: String,
+            setsCount: Int,
+            weightLbs: Double,
+            reps: Int,
+            prCount: Int
+        ): WorkoutSession {
+            val tsMillis = nowMillis - daysAgo * dayMs
+            val cal = Calendar.getInstance(Locale.US).apply {
+                firstDayOfWeek = Calendar.MONDAY
+                minimalDaysInFirstWeek = 4
+                timeInMillis = tsMillis
+            }
+            val sets = (1..setsCount).map { idx ->
+                LoggedSet(idx, weightLbs, reps, EffortLevel.HARD.name, completed = true, hitPr = idx == 1 && prCount > 0)
+            }
+            val vol = sets.sumOf { it.volumeLbs() }
+            return WorkoutSession(
+                id = id,
+                weekKey = weekKeyForCalendar(cal),
+                dayKey = "MON",
+                title = "Session $id",
+                totalVolumeLbs = vol,
+                prCount = prCount,
+                activityType = ActivityType.STRENGTH.name,
+                createdAt = Timestamp(Date(tsMillis)),
+                exercises = listOf(
+                    LoggedExercise(
+                        exerciseId = "ex_$muscle",
+                        name = "$muscle Press",
+                        primaryMuscle = muscle,
+                        sets = sets
+                    )
+                )
+            )
+        }
+
+        // 5-day training program
+        val program = WorkoutProgram(
+            id = "prog_5",
+            name = "5-Day Split",
+            days = listOf(
+                DayTemplate("MON", "Upper", restDay = false),
+                DayTemplate("TUE", "Lower 1", restDay = false),
+                DayTemplate("WED", "Rest", restDay = true),
+                DayTemplate("THU", "Push", restDay = false),
+                DayTemplate("FRI", "Pull", restDay = false),
+                DayTemplate("SAT", "Lower 2", restDay = false),
+                DayTemplate("SUN", "Rest", restDay = true)
+            )
+        )
+
+        val sessions = listOf(
+            // This week (1 day ago): Chest 12 sets, 100x10 = 12,000 lbs, 1 PR
+            makeSession("s_week", daysAgo = 1, muscle = "Chest", setsCount = 12, weightLbs = 100.0, reps = 10, prCount = 1),
+            // 18 days ago (within Month, outside Week): Chest 16 sets, 120x10 = 19,200 lbs, 2 PRs
+            makeSession("s_month", daysAgo = 18, muscle = "Chest", setsCount = 16, weightLbs = 120.0, reps = 10, prCount = 2),
+            // 100 days ago (within 6M, outside Month): Back 14 sets, 150x10 = 21,000 lbs, 1 PR
+            makeSession("s_6m", daysAgo = 100, muscle = "Back", setsCount = 14, weightLbs = 150.0, reps = 10, prCount = 1),
+            // 260 days ago (within Year, outside 6M): Quads 10 sets, 200x10 = 20,000 lbs, 1 PR
+            makeSession("s_year", daysAgo = 260, muscle = "Quadriceps", setsCount = 10, weightLbs = 200.0, reps = 10, prCount = 1),
+            // 420 days ago (outside Year): should be excluded from all 4 windows
+            makeSession("s_old", daysAgo = 420, muscle = "Shoulders", setsCount = 8, weightLbs = 50.0, reps = 10, prCount = 3)
+        )
+
+        // 1. WEEK window
+        val weekSnap = TrainingAnalyticsCalculator.compute(sessions, program, AnalyticsTimeframe.WEEK, nowMillis)
+        assertEquals(AnalyticsTimeframe.WEEK, weekSnap.timeframe)
+        assertEquals(1, weekSnap.periodWorkoutsCompleted)
+        assertEquals(5, weekSnap.periodWorkoutsTarget)
+        assertEquals(1, weekSnap.periodActiveDays)
+        assertEquals(12_000.0, weekSnap.periodVolumeLbs, 0.01)
+        assertEquals(1, weekSnap.periodPrs)
+        assertEquals(12, weekSnap.muscleWeeklySets["Chest"])
+        assertFalse(weekSnap.muscleWeeklySets.containsKey("Back"))
+
+        // 2. MONTH window (exact calendar month Nov 1–30, 2026: 5 Mon, 4 Tue/Wed/Thu/Fri/Sat, 5 Sun -> 21 scheduled workouts)
+        assertEquals("WEEK", AnalyticsTimeframe.WEEK.ringLabel)
+        assertEquals("MONTH", AnalyticsTimeframe.MONTH.ringLabel)
+        assertEquals("6M", AnalyticsTimeframe.SIX_MONTHS.ringLabel)
+        assertEquals("YEAR", AnalyticsTimeframe.YEAR.ringLabel)
+        assertEquals("This Month", AnalyticsTimeframe.MONTH.titleLabel)
+        val monthSnap = TrainingAnalyticsCalculator.compute(sessions, program, AnalyticsTimeframe.MONTH, nowMillis)
+        assertEquals(AnalyticsTimeframe.MONTH, monthSnap.timeframe)
+        assertEquals(2, monthSnap.periodWorkoutsCompleted)
+        assertEquals(21, monthSnap.periodWorkoutsTarget)
+        assertEquals(2, monthSnap.periodActiveDays)
+        assertEquals(31_200.0, monthSnap.periodVolumeLbs, 0.01)
+        assertEquals(3, monthSnap.periodPrs)
+        assertEquals(14, monthSnap.muscleWeeklySets["Chest"])
+        assertFalse(monthSnap.muscleWeeklySets.containsKey("Back"))
+
+        // 3. SIX_MONTHS window (Jun 1 – Nov 30, 2026 = 183 days, 27 Mon + 26 of others -> 131 scheduled workouts)
+        val sixMonthSnap = TrainingAnalyticsCalculator.compute(sessions, program, AnalyticsTimeframe.SIX_MONTHS, nowMillis)
+        assertEquals(AnalyticsTimeframe.SIX_MONTHS, sixMonthSnap.timeframe)
+        assertEquals(3, sixMonthSnap.periodWorkoutsCompleted)
+        assertEquals(131, sixMonthSnap.periodWorkoutsTarget)
+        assertEquals(3, sixMonthSnap.periodActiveDays)
+        assertEquals(52_200.0, sixMonthSnap.periodVolumeLbs, 0.01)
+        assertEquals(4, sixMonthSnap.periodPrs)
+        assertTrue(sixMonthSnap.muscleWeeklySets.containsKey("Back"))
+        assertFalse(sixMonthSnap.muscleWeeklySets.containsKey("Quadriceps"))
+        assertTrue("6M tonnage chart should aggregate into monthly bars", sixMonthSnap.weeklyVolumeBars.size >= 2)
+
+        // 4. YEAR window (Dec 1, 2025 – Nov 30, 2026 = 365 days, 53 Mon + 52 of others -> 261 scheduled workouts)
+        val yearSnap = TrainingAnalyticsCalculator.compute(sessions, program, AnalyticsTimeframe.YEAR, nowMillis)
+        assertEquals(AnalyticsTimeframe.YEAR, yearSnap.timeframe)
+        assertEquals(4, yearSnap.periodWorkoutsCompleted)
+        assertEquals(261, yearSnap.periodWorkoutsTarget)
+        assertEquals(4, yearSnap.periodActiveDays)
+        assertEquals(72_200.0, yearSnap.periodVolumeLbs, 0.01)
+        assertEquals(5, yearSnap.periodPrs)
+        assertTrue(yearSnap.muscleWeeklySets.containsKey("Quadriceps"))
+        assertFalse("420-day-old session must be excluded from 1-year window", yearSnap.muscleWeeklySets.containsKey("Shoulders"))
+        // All-time totals remain intact across all 5 sessions
+        assertEquals(5, yearSnap.totalWorkoutsAllTime)
+    }
+
+    @Test
+    fun `schedule reorder helper moves and swaps day payloads while keeping MON to SUN keys fixed`() {
+        val original = StarterCatalog.fiveDayUlpplProgram("u1").days
+        assertEquals(ORDERED_DAYS, original.map { it.dayKey })
+        val monTitle = original[0].title
+        val monExercises = original[0].exercises
+        val tueTitle = original[1].title
+        val wedTitle = original[2].title
+        assertTrue(original[2].restDay)
+
+        // Dragging index 0 (MON Upper) down to index 2 (WED) shifts TUE->MON, WED->TUE, MON->WED
+        val moved = ScheduleReorderHelper.moveDayContent(original, fromIndex = 0, toIndex = 2)
+        assertEquals(ORDERED_DAYS, moved.map { it.dayKey })
+        assertEquals(tueTitle, moved[0].title)
+        assertEquals(wedTitle, moved[1].title)
+        assertTrue(moved[1].restDay)
+        assertEquals(monTitle, moved[2].title)
+        assertFalse(moved[2].restDay)
+        assertEquals(monExercises, moved[2].exercises)
+
+        // Swapping MON and WED exchanges only those two slots while keeping keys fixed
+        val swapped = ScheduleReorderHelper.swapDayContent(original, "MON", "WED")
+        assertEquals(ORDERED_DAYS, swapped.map { it.dayKey })
+        assertEquals(wedTitle, swapped[0].title)
+        assertTrue(swapped[0].restDay)
+        assertEquals(tueTitle, swapped[1].title)
+        assertEquals(monTitle, swapped[2].title)
+        assertFalse(swapped[2].restDay)
+        assertEquals(monExercises, swapped[2].exercises)
+
+        // Out-of-bounds or same-index calls safely return unchanged list
+        assertEquals(original, ScheduleReorderHelper.moveDayContent(original, 2, 2))
+        assertEquals(original, ScheduleReorderHelper.moveDayContent(original, -1, 3))
+        assertEquals(original, ScheduleReorderHelper.swapDayContent(original, "MON", "INVALID"))
+    }
+
+    @Test
+    fun `calendar month stats exclude prior month sessions and recalculate exact target when days are reordered`() {
+        // Anchor: Wednesday, Nov 25, 2026 (Nov 2026 has 5 Sundays, 5 Mondays, 4 of Tue..Sat)
+        val novCal = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            set(2026, Calendar.NOVEMBER, 25, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val novMillis = novCal.timeInMillis
+
+        // Session on Oct 30, 2026 (only 26 days ago, but in previous calendar month!)
+        val oct30Cal = Calendar.getInstance(Locale.US).apply {
+            set(2026, Calendar.OCTOBER, 30, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val nov5Cal = Calendar.getInstance(Locale.US).apply {
+            set(2026, Calendar.NOVEMBER, 5, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val sessions = listOf(
+            WorkoutSession(
+                id = "s_oct30",
+                weekKey = weekKeyForCalendar(oct30Cal),
+                dayKey = "FRI",
+                title = "Oct Pull",
+                totalVolumeLbs = 10_000.0,
+                activityType = ActivityType.STRENGTH.name,
+                createdAt = Timestamp(Date(oct30Cal.timeInMillis))
+            ),
+            WorkoutSession(
+                id = "s_nov5",
+                weekKey = weekKeyForCalendar(nov5Cal),
+                dayKey = "THU",
+                title = "Nov Push",
+                totalVolumeLbs = 12_000.0,
+                activityType = ActivityType.STRENGTH.name,
+                createdAt = Timestamp(Date(nov5Cal.timeInMillis))
+            )
+        )
+
+        val baseProgram = StarterCatalog.fiveDayUlpplProgram("u1")
+        // Default 5-day ULPPL (Mon, Tue, Thu, Fri, Sat): 5+4+4+4+4 = 21 in Nov 2026
+        val baseMonth = TrainingAnalyticsCalculator.compute(sessions, baseProgram, AnalyticsTimeframe.MONTH, novMillis)
+        assertEquals(1, baseMonth.periodWorkoutsCompleted) // Oct 30 excluded from Nov calendar month
+        assertEquals(21, baseMonth.periodWorkoutsTarget)
+        assertEquals(12_000.0, baseMonth.periodVolumeLbs, 0.01)
+
+        // Oct 30 MUST still be included in SIX_MONTHS
+        val sixMonth = TrainingAnalyticsCalculator.compute(sessions, baseProgram, AnalyticsTimeframe.SIX_MONTHS, novMillis)
+        assertEquals(2, sixMonth.periodWorkoutsCompleted)
+
+        // Swap MON (5 occurrences) with WED Rest (4 occurrences) -> Nov target drops from 21 to 20
+        val swappedMonWed = baseProgram.copy(days = ScheduleReorderHelper.swapDayContent(baseProgram.days, "MON", "WED"))
+        assertEquals(
+            20,
+            TrainingAnalyticsCalculator.countScheduledWorkoutsInPeriod(swappedMonWed, AnalyticsTimeframe.MONTH, novMillis)
+        )
+
+        // Swap TUE (4 occurrences) with SUN Rest (5 occurrences) -> Nov target rises from 21 to 22
+        val swappedTueSun = baseProgram.copy(days = ScheduleReorderHelper.swapDayContent(baseProgram.days, "TUE", "SUN"))
+        assertEquals(
+            22,
+            TrainingAnalyticsCalculator.countScheduledWorkoutsInPeriod(swappedTueSun, AnalyticsTimeframe.MONTH, novMillis)
+        )
+
+        // February 2026 has 28 days (exactly 4 of every weekday) -> always 20 for any 5-day split
+        val febCal = Calendar.getInstance(Locale.US).apply {
+            set(2026, Calendar.FEBRUARY, 15, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        assertEquals(
+            20,
+            TrainingAnalyticsCalculator.countScheduledWorkoutsInPeriod(baseProgram, AnalyticsTimeframe.MONTH, febCal.timeInMillis)
+        )
+        assertEquals(
+            20,
+            TrainingAnalyticsCalculator.countScheduledWorkoutsInPeriod(swappedTueSun, AnalyticsTimeframe.MONTH, febCal.timeInMillis)
+        )
+    }
+
+    @Test
+    fun `schedule day status marks past unlogged workouts missed, protects rest days, and preserves completion after drag reorder`() {
+        val baseDays = StarterCatalog.fiveDayUlpplProgram("u1").days
+        // baseDays: MON=Upper, TUE=Lower 1, WED=Rest Day, THU=Push, FRI=Pull, SAT=Lower 2, SUN=Rest Day
+
+        // 1. On Monday with no logs yet: MON is UPCOMING/TODAY (not missed), future days are not missed
+        val monStatuses = ScheduleDayStatusResolver.resolveWeekStatuses(
+            days = baseDays,
+            thisWeekWorkouts = emptyList(),
+            todayKey = "MON"
+        )
+        assertEquals(ScheduleDayStatus.UPCOMING, monStatuses["MON"]?.status)
+        assertEquals(ScheduleDayStatus.UPCOMING, monStatuses["TUE"]?.status)
+        assertEquals(ScheduleDayStatus.REST, monStatuses["WED"]?.status)
+
+        // 2. On Thursday, TUE Lower 1 was logged, MON Upper was NOT logged, WED is Rest Day
+        val tueLowerLog = WorkoutSession(
+            id = "s_tue",
+            dayKey = "TUE",
+            title = "Lower 1",
+            activityType = ActivityType.STRENGTH.name
+        )
+        val thuStatuses = ScheduleDayStatusResolver.resolveWeekStatuses(
+            days = baseDays,
+            thisWeekWorkouts = listOf(tueLowerLog),
+            todayKey = "THU"
+        )
+        assertEquals(ScheduleDayStatus.MISSED, thuStatuses["MON"]?.status)
+        assertEquals(ScheduleDayStatus.COMPLETED, thuStatuses["TUE"]?.status)
+        assertEquals(ScheduleDayStatus.REST, thuStatuses["WED"]?.status)
+        assertEquals(ScheduleDayStatus.UPCOMING, thuStatuses["THU"]?.status) // Today is still in progress
+        assertEquals(ScheduleDayStatus.UPCOMING, thuStatuses["FRI"]?.status)
+
+        // 3. After dragging Upper from MON -> WED (MON=Lower 1, TUE=Rest Day, WED=Upper)
+        // when only Upper was logged on MON earlier this week:
+        val monUpperLog = WorkoutSession(
+            id = "s_mon",
+            dayKey = "MON",
+            title = "Upper",
+            activityType = ActivityType.STRENGTH.name
+        )
+        val reordered = ScheduleReorderHelper.moveDayContent(baseDays, fromIndex = 0, toIndex = 2)
+        val afterDragStatuses = ScheduleDayStatusResolver.resolveWeekStatuses(
+            days = reordered,
+            thisWeekWorkouts = listOf(monUpperLog),
+            todayKey = "WED"
+        )
+        // MON (now Lower 1) must NOT inherit Upper's completion -> it's past & unlogged -> MISSED
+        assertEquals(ScheduleDayStatus.MISSED, afterDragStatuses["MON"]?.status)
+        // TUE (now Rest Day) must NEVER be marked COMPLETED by a strength workout
+        assertEquals(ScheduleDayStatus.REST, afterDragStatuses["TUE"]?.status)
+        // WED (now Upper) retains COMPLETED because Upper was actually logged this week
+        assertEquals(ScheduleDayStatus.COMPLETED, afterDragStatuses["WED"]?.status)
+    }
+
+    @Test
+    fun `past week marks all unlogged workouts missed while future week marks none missed`() {
+        val baseDays = StarterCatalog.fiveDayUlpplProgram("u1").days
+        // Anchor: Monday, Nov 30, 2026
+        val monCal = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            set(2026, Calendar.NOVEMBER, 30, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val thisWeekKey = ScheduleReorderHelper.weekKeyForOffset(0, monCal.timeInMillis)
+        val lastWeekKey = ScheduleReorderHelper.weekKeyForOffset(-1, monCal.timeInMillis)
+        val nextWeekKey = ScheduleReorderHelper.weekKeyForOffset(1, monCal.timeInMillis)
+        assertFalse(thisWeekKey == lastWeekKey)
+        assertFalse(thisWeekKey == nextWeekKey)
+        assertEquals("Nov 30 – Dec 6", ScheduleReorderHelper.weekDateRangeLabel(0, monCal.timeInMillis))
+        assertEquals("Nov 23 – Nov 29", ScheduleReorderHelper.weekDateRangeLabel(-1, monCal.timeInMillis))
+
+        val lastWeekLogs = listOf(
+            WorkoutSession(id = "lw_1", weekKey = lastWeekKey, dayKey = "MON", title = "Upper", activityType = ActivityType.STRENGTH.name),
+            WorkoutSession(id = "lw_2", weekKey = lastWeekKey, dayKey = "TUE", title = "Lower 1", activityType = ActivityType.STRENGTH.name)
+        )
+
+        // Last week (weekOffset = -1): MON & TUE Complete, THU/FRI/SAT Missed (red), WED/SUN Rest
+        val pastStatuses = ScheduleDayStatusResolver.resolveWeekStatuses(
+            days = baseDays,
+            thisWeekWorkouts = lastWeekLogs,
+            todayKey = "MON",
+            weekOffset = -1
+        )
+        assertEquals(ScheduleDayStatus.COMPLETED, pastStatuses["MON"]?.status)
+        assertEquals(ScheduleDayStatus.COMPLETED, pastStatuses["TUE"]?.status)
+        assertEquals(ScheduleDayStatus.REST, pastStatuses["WED"]?.status)
+        assertEquals(ScheduleDayStatus.MISSED, pastStatuses["THU"]?.status)
+        assertEquals(ScheduleDayStatus.MISSED, pastStatuses["FRI"]?.status)
+        assertEquals(ScheduleDayStatus.MISSED, pastStatuses["SAT"]?.status)
+        assertEquals(ScheduleDayStatus.REST, pastStatuses["SUN"]?.status)
+
+        // Next week (weekOffset = +1): NO days are missed
+        val futureStatuses = ScheduleDayStatusResolver.resolveWeekStatuses(
+            days = baseDays,
+            thisWeekWorkouts = emptyList(),
+            todayKey = "SUN",
+            weekOffset = 1
+        )
+        assertTrue(futureStatuses.values.none { it.status == ScheduleDayStatus.MISSED })
+    }
+
+    @Test
+    fun `logging rest activity for previous week targets that week date and editing updates in place without duplicating`() {
+        // Anchor: Monday, Nov 30, 2026 12:00
+        val monCal = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            set(2026, Calendar.NOVEMBER, 30, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val nowMillis = monCal.timeInMillis
+        val thisWeekKey = ScheduleReorderHelper.weekKeyForOffset(0, nowMillis)
+        val lastWeekKey = ScheduleReorderHelper.weekKeyForOffset(-1, nowMillis)
+
+        // Previous week's Wednesday must resolve to Nov 25, 2026 (WED in lastWeekKey)
+        val prevWedMillis = ScheduleReorderHelper.dateMillisForWeekDay(
+            weekOffset = -1,
+            dayKey = "WED",
+            nowMillis = nowMillis
+        )
+        val prevWedCal = Calendar.getInstance(Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            timeInMillis = prevWedMillis
+        }
+        assertEquals(Calendar.NOVEMBER, prevWedCal.get(Calendar.MONTH))
+        assertEquals(25, prevWedCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals("WED", TrainingAnalyticsCalculator.calendarDayKey(prevWedCal))
+        assertEquals(lastWeekKey, weekKeyForCalendar(prevWedCal))
+
+        // 1. Create recovery activity for previous week's WED
+        val created = WorkoutSession(
+            id = "rest_1",
+            dayKey = "WED",
+            weekKey = lastWeekKey,
+            title = "Incline Walk",
+            focusSubtitle = ActivityType.CARDIO.label,
+            durationSeconds = 1800,
+            activityType = ActivityType.CARDIO.name,
+            createdAt = Timestamp(Date(prevWedMillis))
+        )
+        val afterCreate = ScheduleReorderHelper.upsertSessionInList(emptyList(), created)
+        assertEquals(1, afterCreate.size)
+        assertEquals(lastWeekKey, afterCreate.first().weekKey)
+        assertFalse("Previous week log must not belong to this week", afterCreate.first().weekKey == thisWeekKey)
+
+        // 2. Edit that same recovery activity -> must update in place, NEVER create 2 records
+        val edited = created.copy(
+            title = "Mobility Flow",
+            focusSubtitle = ActivityType.MOBILITY.label,
+            durationSeconds = 2400,
+            activityType = ActivityType.MOBILITY.name
+        )
+        val afterEdit = ScheduleReorderHelper.upsertSessionInList(afterCreate, edited)
+        assertEquals("Editing existing recovery log must not create duplicates", 1, afterEdit.size)
+        assertEquals("rest_1", afterEdit.first().id)
+        assertEquals("Mobility Flow", afterEdit.first().title)
+        assertEquals(2400, afterEdit.first().durationSeconds)
+        assertEquals(lastWeekKey, afterEdit.first().weekKey)
     }
 }
 

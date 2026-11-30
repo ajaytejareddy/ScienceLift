@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ActivityType
 import com.example.data.AiProgressReview
+import com.example.data.AnalyticsTimeframe
 import com.example.data.DayTemplate
 import com.example.data.FitnessGoal
 import com.example.data.HealthConnectUiState
@@ -73,6 +74,8 @@ fun DashboardScreen(
     activeProgram: WorkoutProgram?,
     workouts: List<WorkoutSession>,
     analytics: WeeklyAnalyticsSnapshot,
+    selectedTimeframe: AnalyticsTimeframe = analytics.timeframe,
+    onSelectTimeframe: (AnalyticsTimeframe) -> Unit = {},
     latestReview: AiProgressReview?,
     unitSystem: UnitSystem,
     healthConnectState: HealthConnectUiState,
@@ -185,12 +188,21 @@ fun DashboardScreen(
                         }
                         Spacer(Modifier.width(10.dp))
                         AdherenceRingChart(
-                            completed = analytics.workoutsThisWeek,
-                            target = analytics.scheduledWorkoutsThisWeek,
+                            completed = analytics.periodWorkoutsCompleted,
+                            target = analytics.periodWorkoutsTarget,
+                            label = analytics.timeframe.ringLabel,
                             size = 86.dp
                         )
                     }
                 }
+            }
+
+            // Timeframe Selector: Week | Month | 6M | Year
+            item {
+                AnalyticsTimeframeSelector(
+                    selected = selectedTimeframe,
+                    onSelect = onSelectTimeframe
+                )
             }
 
             // Active Workout Resume Banner (always visible on Dashboard if a session is paused)
@@ -237,7 +249,7 @@ fun DashboardScreen(
                 }
             }
 
-            // Key Performance Metric Tiles
+            // Key Performance Metric Tiles (scoped to selected timeframe)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -245,21 +257,21 @@ fun DashboardScreen(
                 ) {
                     DashboardStatTile(
                         title = "Active Days",
-                        value = "${analytics.streakDays}",
+                        value = "${analytics.periodActiveDays}",
                         accent = ext.emerald,
                         icon = Icons.Default.LocalFireDepartment,
                         modifier = Modifier.weight(1f)
                     )
                     DashboardStatTile(
-                        title = "Total Tonnage",
-                        value = "${formatCompactVolume(unitSystem.fromLbs(analytics.totalVolumeLbsAllTime))} ${unitSystem.suffix}",
+                        title = "Tonnage",
+                        value = "${formatCompactVolume(unitSystem.fromLbs(analytics.periodVolumeLbs))} ${unitSystem.suffix}",
                         accent = MaterialTheme.colorScheme.primary,
                         icon = Icons.Default.FitnessCenter,
                         modifier = Modifier.weight(1f)
                     )
                     DashboardStatTile(
                         title = "PRs Hit",
-                        value = "${analytics.totalPrs}",
+                        value = "${analytics.periodPrs}",
                         accent = ext.prGold,
                         icon = Icons.Default.EmojiEvents,
                         modifier = Modifier.weight(1f)
@@ -522,8 +534,9 @@ fun DashboardScreen(
                 }
             }
 
-            // Weekly Volume Preview Card
+            // Hypertrophy Volume Preview Card (Weekly or Weekly Average for longer timeframes)
             item {
+                val isWeekly = analytics.timeframe == AnalyticsTimeframe.WEEK
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, ext.cardBorder),
@@ -531,15 +544,25 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Weekly Hypertrophy Volume", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (isWeekly) "Weekly Hypertrophy Volume" else "Hypertrophy Volume • ${analytics.timeframe.titleLabel}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Effective sets per muscle group (10–20 optimal)",
+                            text = if (isWeekly) {
+                                "Effective sets per muscle group (10–20 optimal)"
+                            } else {
+                                "Avg effective sets per active week (10–20 optimal)"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
-                        MuscleVolumeBreakdown(muscleSets = analytics.muscleWeeklySets)
+                        MuscleVolumeBreakdown(
+                            muscleSets = analytics.muscleWeeklySets,
+                            setsSuffix = if (isWeekly) "sets" else "sets/wk"
+                        )
                     }
                 }
             }

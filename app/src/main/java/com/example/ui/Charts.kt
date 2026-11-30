@@ -1,6 +1,8 @@
 package com.example.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,9 +37,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.AnalyticsTimeframe
 import com.example.data.UnitSystem
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricLarge
@@ -45,11 +49,61 @@ import com.example.ui.theme.MonoMetricSmall
 import kotlin.math.abs
 
 @Composable
+fun AnalyticsTimeframeSelector(
+    selected: AnalyticsTimeframe,
+    onSelect: (AnalyticsTimeframe) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalScienceLiftColors.current
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, ext.cardBorder),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            AnalyticsTimeframe.entries.forEach { timeframe ->
+                val isSelected = timeframe == selected
+                Surface(
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(timeframe) }
+                        .testTag("timeframe_chip_${timeframe.name}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = timeframe.shortLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun AdherenceRingChart(
     completed: Int,
     target: Int,
     modifier: Modifier = Modifier,
-    size: Dp = 88.dp
+    size: Dp = 88.dp,
+    label: String = "WEEK"
 ) {
     val ext = LocalScienceLiftColors.current
     val trackColor = MaterialTheme.colorScheme.outlineVariant
@@ -83,13 +137,15 @@ fun AdherenceRingChart(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = "$completed/$target",
-                style = MonoMetricLarge.copy(fontSize = 18.spCompat()),
+                style = MonoMetricLarge.copy(fontSize = if (target >= 100) 14.spCompat() else 18.spCompat()),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "WEEK",
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f),
+                maxLines = 1
             )
         }
     }
@@ -346,10 +402,12 @@ fun WeeklyVolumeBarChart(
 @Composable
 fun MuscleVolumeBreakdown(
     muscleSets: Map<String, Int>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    setsSuffix: String = "sets",
+    emptyMessage: String = "Weekly effective sets per muscle group (target: 10–20 sets/wk) will appear here."
 ) {
     if (muscleSets.isEmpty()) {
-        EmptyChartState("Weekly effective sets per muscle group (target: 10–20 sets/wk) will appear here.", modifier)
+        EmptyChartState(emptyMessage, modifier)
         return
     }
     val ext = LocalScienceLiftColors.current
@@ -379,7 +437,7 @@ fun MuscleVolumeBreakdown(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "$sets sets • $zoneLabel",
+                        text = "$sets $setsSuffix • $zoneLabel",
                         style = MonoMetricSmall,
                         color = barColor
                     )

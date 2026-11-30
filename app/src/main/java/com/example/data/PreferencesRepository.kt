@@ -27,6 +27,7 @@ class PreferencesRepository(private val context: Context) {
         val HAPTIC_CUE = booleanPreferencesKey("haptic_cue")
         val HEALTH_CONNECT_AUTO_WRITE = booleanPreferencesKey("health_connect_auto_write")
         val AI_CHAT_USAGE = stringPreferencesKey("ai_chat_usage")
+        val ANALYTICS_TIMEFRAME = stringPreferencesKey("analytics_timeframe")
     }
 
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
@@ -48,6 +49,10 @@ class PreferencesRepository(private val context: Context) {
 
     val dailyAiChatUsage: Flow<DailyAiChatUsage> = context.dataStore.data.map { prefs ->
         parseDailyAiChatUsage(prefs[Keys.AI_CHAT_USAGE])
+    }
+
+    val analyticsTimeframe: Flow<AnalyticsTimeframe> = context.dataStore.data.map { prefs ->
+        parseAnalyticsTimeframe(prefs[Keys.ANALYTICS_TIMEFRAME])
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -75,7 +80,14 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setAnalyticsTimeframe(timeframe: AnalyticsTimeframe) {
+        context.dataStore.edit { it[Keys.ANALYTICS_TIMEFRAME] = timeframe.name }
+    }
+
     companion object {
+        fun parseAnalyticsTimeframe(raw: String?): AnalyticsTimeframe =
+            AnalyticsTimeframe.safeValueOf(raw)
+
         fun parseDailyAiChatUsage(raw: String?): DailyAiChatUsage {
             if (raw.isNullOrBlank()) return DailyAiChatUsage()
             val parts = raw.split("|")

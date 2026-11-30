@@ -52,8 +52,15 @@ data class LoggedExerciseDraft(
 }
 
 data class WeeklyAnalyticsSnapshot(
+    val timeframe: com.example.data.AnalyticsTimeframe = com.example.data.AnalyticsTimeframe.WEEK,
     val workoutsThisWeek: Int = 0,
     val scheduledWorkoutsThisWeek: Int = 5,
+    val periodWorkoutsCompleted: Int = workoutsThisWeek,
+    val periodWorkoutsTarget: Int = scheduledWorkoutsThisWeek,
+    val periodActiveDays: Int = 0,
+    val periodVolumeLbs: Double = 0.0,
+    val periodPrs: Int = 0,
+    val periodSessionCount: Int = 0,
     val totalWorkoutsAllTime: Int = 0,
     val totalVolumeLbsAllTime: Double = 0.0,
     val streakDays: Int = 0,

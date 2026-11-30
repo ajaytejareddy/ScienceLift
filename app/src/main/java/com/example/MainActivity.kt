@@ -424,6 +424,7 @@ private fun AuthenticatedScienceLiftApp(
     val aiReviewsState by trainingVm.aiReviewsState.collectAsStateWithLifecycle()
     val activeProgram by trainingVm.activeProgram.collectAsStateWithLifecycle()
     val analytics by trainingVm.analyticsState.collectAsStateWithLifecycle()
+    val analyticsTimeframe by trainingVm.analyticsTimeframe.collectAsStateWithLifecycle()
     val activeDraft by trainingVm.activeDraft.collectAsStateWithLifecycle()
     val isSavingWorkout by trainingVm.isSavingWorkout.collectAsStateWithLifecycle()
     val completedSummary by trainingVm.completedSummary.collectAsStateWithLifecycle()
@@ -457,7 +458,7 @@ private fun AuthenticatedScienceLiftApp(
     val comments = (activeCommentsState as? UiState.Success)?.data.orEmpty()
     val unitSystem = UnitSystem.safeValueOf(profile?.unitSystem)
 
-    var selectedTab by remember { mutableStateOf(MainTab.WORKOUT) }
+    var selectedTab by remember { mutableStateOf(MainTab.DASHBOARD) }
     var selectedDetailDayKey by remember { mutableStateOf<String?>(null) }
     var showActiveWorkout by remember { mutableStateOf(false) }
     var pendingReplaceWorkoutDay by remember { mutableStateOf<DayTemplate?>(null) }
@@ -767,6 +768,8 @@ private fun AuthenticatedScienceLiftApp(
                                 activeProgram = activeProgram,
                                 workouts = workouts,
                                 analytics = analytics,
+                                selectedTimeframe = analyticsTimeframe,
+                                onSelectTimeframe = trainingVm::setAnalyticsTimeframe,
                                 latestReview = aiReviews.firstOrNull(),
                                 unitSystem = unitSystem,
                                 healthConnectState = healthConnectState,
@@ -799,7 +802,9 @@ private fun AuthenticatedScienceLiftApp(
                                 },
                                 onCreateCustomProgram = trainingVm::createCustomProgram,
                                 onDeleteCustomProgram = trainingVm::deleteCustomProgram,
+                                onReorderDays = trainingVm::reorderActiveProgramDays,
                                 onLogRestActivity = trainingVm::logRestDayActivity,
+                                onDeleteRestActivity = trainingVm::deleteWorkoutSession,
                                 onOpenAiCoach = { showAiCoach = true },
                                 resumeTick = resumeTick
                             )
@@ -807,6 +812,8 @@ private fun AuthenticatedScienceLiftApp(
                             MainTab.PROGRESS -> ProgressAnalyticsScreen(
                                 analytics = analytics,
                                 workouts = workouts,
+                                selectedTimeframe = analyticsTimeframe,
+                                onSelectTimeframe = trainingVm::setAnalyticsTimeframe,
                                 unitSystem = unitSystem,
                                 onShareSession = { session ->
                                     if (profile != null) {

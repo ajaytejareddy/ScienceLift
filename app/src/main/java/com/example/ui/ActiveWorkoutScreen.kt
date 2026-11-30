@@ -486,7 +486,14 @@ private fun ActiveExerciseAccordionCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Image(
-                    painter = painterResource(id = drawableForAnatomyKey(exercise.thumbnailKey)),
+                    painter = painterResource(
+                        id = drawableForExercise(
+                            exerciseId = exercise.exerciseId,
+                            exerciseName = exercise.name,
+                            primaryMuscle = exercise.primaryMuscle,
+                            fallbackKey = exercise.thumbnailKey
+                        )
+                    ),
                     contentDescription = "${exercise.name} form guide",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
