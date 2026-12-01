@@ -56,12 +56,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -141,16 +145,47 @@ fun ProfileSettingsScreen(
     var showCreateExerciseDialog by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
-    // Runtime Notification Permission Launcher (API 33+)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasNotifPermission by remember { mutableStateOf(NotificationHelper.hasNotificationPermission(context)) }
+    var notifPromptAttempted by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPermission = NotificationHelper.hasNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Runtime Notification Permission Launchers (API 33+)
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasNotifPermission = granted || NotificationHelper.hasNotificationPermission(context)
+        notifPromptAttempted = true
+        NotificationHelper.markNotificationPermissionPrompted(context)
         if (granted) {
             reminderEnabled = true
             onUpdateReminders(true, reminderHour, reminderMinute, reminderDays.toList())
             onFeedback("Workout reminders enabled!")
         } else {
-            onFeedback("Notification permission denied. Enable in system settings to receive reminders.")
+            onFeedback("Notification permission denied. Enable in system settings to receive alerts.")
+        }
+    }
+
+    val restAlertPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || NotificationHelper.hasNotificationPermission(context)
+        notifPromptAttempted = true
+        NotificationHelper.markNotificationPermissionPrompted(context)
+        if (granted) {
+            onSetRestTimerAlert(true)
+            onFeedback("Rest timer notifications enabled!")
+        } else {
+            onFeedback("Notifications are blocked by Android. Tap Enable to open Settings.")
         }
     }
 
@@ -339,13 +374,67 @@ fun ProfileSettingsScreen(
 
                     HorizontalDivider(color = ext.cardBorder)
 
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                        Surface(
+                            color = ext.effortModerate.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, ext.effortModerate.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("notification_permission_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Notifications are off in Android settings. Allow access so rest timer alerts and reminders can sound & vibrate.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        if (notifPromptAttempted) {
+                                            if (!NotificationHelper.openAppNotificationSettings(context)) {
+                                                onFeedback("Open Android Settings → Apps → ScienceLift → Notifications.")
+                                            }
+                                        } else {
+                                            runCatching {
+                                                restAlertPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }.onFailure {
+                                                NotificationHelper.openAppNotificationSettings(context)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("enable_notifications_button")
+                                ) {
+                                    Text("Enable", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Rest Timer Completion Alert", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = restTimerAlert, onCheckedChange = onSetRestTimerAlert)
+                        Switch(
+                            checked = restTimerAlert,
+                            onCheckedChange = { checked ->
+                                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NotificationHelper.hasNotificationPermission(context)) {
+                                    restAlertPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onSetRestTimerAlert(checked)
+                                }
+                            },
+                            modifier = Modifier.testTag("rest_timer_alert_switch")
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

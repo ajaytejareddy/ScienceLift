@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Full-size status-bar weight-plate outer ring (fills ~20.7dp of 24dp canvas) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M20.6,8.6 A9.2,9.2 0 1,1 15.8,3.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+
+    <!-- Rising science/progressive-overload trend line -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.4,15.4 L9.2,10.4 L12.8,14.0 L19.2,5.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.2" />
+
+    <!-- Bold upward arrowhead -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M21.3,3.0 L16.0,4.2 L20.2,8.4 Z" />
+
+    <!-- Data point nodes -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M9.2,8.95 A1.45,1.45 0 1,1 9.19,8.95 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.8,12.55 A1.45,1.45 0 1,1 12.79,12.55 Z" />
+</vector>

@@ -1,12 +1,15 @@
 package com.example
 
+import android.Manifest
 import android.app.Application
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,6 +82,7 @@ import com.example.data.SocialVisibility
 import com.example.data.StarterCatalog
 import com.example.data.UnitSystem
 import com.example.data.UpdateStatus
+import com.example.data.WorkoutCompletionFormatter
 import com.example.data.configureAppCheck
 import com.example.data.currentWeekKey
 import com.example.data.signOutUser
@@ -94,7 +99,7 @@ import com.example.ui.OwnerBetaAdminScreen
 import com.example.ui.ProfileSettingsScreen
 import com.example.ui.ProgressAnalyticsScreen
 import com.example.ui.SoftUpdateBanner
-import com.example.ui.WorkoutCompletedDialog
+import com.example.ui.WorkoutCompleteScreen
 import com.example.ui.WorkoutDetailScreen
 import com.example.ui.WorkoutScheduleScreen
 import com.example.ui.theme.ScienceLiftTheme
@@ -459,19 +464,26 @@ private fun AuthenticatedScienceLiftApp(
     val unitSystem = UnitSystem.safeValueOf(profile?.unitSystem)
 
     var selectedTab by remember { mutableStateOf(MainTab.DASHBOARD) }
+    var scheduleWeekOffset by remember { mutableIntStateOf(0) }
     var selectedDetailDayKey by remember { mutableStateOf<String?>(null) }
     var showActiveWorkout by remember { mutableStateOf(false) }
-    var pendingReplaceWorkoutDay by remember { mutableStateOf<DayTemplate?>(null) }
+    var pendingReplaceWorkoutTarget by remember {
+        mutableStateOf<Pair<DayTemplate, com.example.data.WorkoutDateTarget?>?>(null)
+    }
     var showAiCoach by remember { mutableStateOf(false) }
     var showOwnerAdmin by remember { mutableStateOf(false) }
     var formGuideExerciseRef by remember { mutableStateOf<Pair<String, String>?>(null) }
     var resumeTick by remember { mutableIntStateOf(0) }
 
-    val requestStartWorkoutDay: (DayTemplate) -> Unit = { day ->
+    val requestStartWorkoutDay: (DayTemplate, com.example.data.WorkoutDateTarget?) -> Unit = { day, target ->
         if (activeDraft != null) {
-            pendingReplaceWorkoutDay = day
+            pendingReplaceWorkoutTarget = day to target
         } else {
-            trainingVm.startWorkoutFromDay(day)
+            trainingVm.startWorkoutFromDay(
+                day = day,
+                targetWeekKey = target?.weekKey ?: currentWeekKey(),
+                scheduledDateMillis = target?.scheduledDateMillis
+            )
             selectedDetailDayKey = null
             showActiveWorkout = true
         }
@@ -484,6 +496,25 @@ private fun AuthenticatedScienceLiftApp(
         contract = PermissionController.createRequestPermissionResultContract()
     ) { granted ->
         trainingVm.onHealthConnectPermissionsResult(granted)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        NotificationHelper.markNotificationPermissionPrompted(context)
+    }
+
+    LaunchedEffect(Unit) {
+        NotificationHelper.createChannels(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            NotificationHelper.shouldPromptNotificationPermissionOnFirstRun(context)
+        ) {
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }.onSuccess {
+                NotificationHelper.markNotificationPermissionPrompted(context)
+            }
+        }
     }
 
     val requestHealthConnectPermissions: () -> Unit = {
@@ -573,40 +604,103 @@ private fun AuthenticatedScienceLiftApp(
 
     // Full-screen overlay routes (with BackHandler inside each screen)
     if (showActiveWorkout && activeDraft != null) {
-        ActiveWorkoutScreen(
-            draft = activeDraft!!,
-            unitSystem = unitSystem,
-            exerciseLibrary = exercises,
-            isSaving = isSavingWorkout,
-            onMinimize = { showActiveWorkout = false },
-            onFinish = {
-                trainingVm.finishActiveWorkout(
-                    onSaved = { showActiveWorkout = false }
-                )
-            },
-            onDiscard = {
-                trainingVm.discardActiveWorkout()
-                showActiveWorkout = false
-            },
-            onToggleExpand = trainingVm::toggleExerciseExpanded,
-            onUpdateNotes = trainingVm::updateExerciseNotes,
-            onUpdateSet = trainingVm::updateSetWeightReps,
-            onCompleteSetWithEffort = trainingVm::completeSetWithEffort,
-            onUncheckSet = trainingVm::uncheckSet,
-            onAddSet = trainingVm::addSetToActiveExercise,
-            onToggleWarmupExpand = trainingVm::toggleWarmupExpanded,
-            onAddWarmupSet = trainingVm::addWarmupSetToActiveExercise,
-            onGenerateWarmupRamp = trainingVm::generateWarmupRampForExercise,
-            onUpdateWarmupSet = trainingVm::updateWarmupSetWeightReps,
-            onToggleWarmupComplete = trainingVm::toggleWarmupSetCompleted,
-            onRemoveWarmupSet = trainingVm::removeWarmupSet,
-            onAddExercise = trainingVm::addExerciseToActiveWorkout,
-            onSaveNewExercise = { trainingVm.saveCustomExercise(it, isNew = true) },
-            onStartRest = trainingVm::startRestTimer,
-            onAdjustRest = trainingVm::adjustRestTimer,
-            onStopRest = trainingVm::stopRestTimer,
-            onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            ActiveWorkoutScreen(
+                draft = activeDraft!!,
+                unitSystem = unitSystem,
+                exerciseLibrary = exercises,
+                isSaving = isSavingWorkout,
+                onMinimize = { showActiveWorkout = false },
+                onFinish = { checkInNotes ->
+                    trainingVm.finishActiveWorkout(
+                        sessionNotes = checkInNotes,
+                        onSaved = { showActiveWorkout = false }
+                    )
+                },
+                onDiscard = {
+                    trainingVm.discardActiveWorkout()
+                    showActiveWorkout = false
+                },
+                onToggleExpand = trainingVm::toggleExerciseExpanded,
+                onUpdateNotes = trainingVm::updateExerciseNotes,
+                onUpdateSet = trainingVm::updateSetWeightReps,
+                onCompleteSetWithEffort = trainingVm::completeSetWithEffort,
+                onUncheckSet = trainingVm::uncheckSet,
+                onAddSet = trainingVm::addSetToActiveExercise,
+                onToggleWarmupExpand = trainingVm::toggleWarmupExpanded,
+                onAddWarmupSet = trainingVm::addWarmupSetToActiveExercise,
+                onGenerateWarmupRamp = trainingVm::generateWarmupRampForExercise,
+                onUpdateWarmupSet = trainingVm::updateWarmupSetWeightReps,
+                onToggleWarmupComplete = trainingVm::toggleWarmupSetCompleted,
+                onRemoveWarmupSet = trainingVm::removeWarmupSet,
+                onAddExercise = trainingVm::addExerciseToActiveWorkout,
+                onSaveNewExercise = { trainingVm.saveCustomExercise(it, isNew = true) },
+                onStartRest = trainingVm::startRestTimer,
+                onAdjustRest = trainingVm::adjustRestTimer,
+                onStopRest = trainingVm::stopRestTimer,
+                onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp)
+            )
+        }
+        return
+    }
+
+    // Full-screen post-workout celebration overlay
+    completedSummary?.let { summary ->
+        val totalCompleted = remember(workouts, summary.id) {
+            val strengthCount = workouts.count {
+                it.activityType == com.example.data.ActivityType.STRENGTH.name
+            }
+            val alreadyIncluded = workouts.any { it.id == summary.id }
+            (if (alreadyIncluded) strengthCount else strengthCount + 1).coerceAtLeast(1)
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            WorkoutCompleteScreen(
+                session = summary,
+                unitSystem = unitSystem,
+                totalWorkoutsCompleted = totalCompleted,
+                userDisplayName = profile?.displayName.orEmpty().ifBlank { "Athlete" },
+                isDemoMode = isDemoMode,
+                onShareToFriends = {
+                    val p = profile
+                    if (p == null) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Profile is still syncing—try sharing again in a moment.")
+                        }
+                    } else {
+                        socialVm.shareWorkoutToFeed(
+                            profile = p,
+                            session = summary,
+                            caption = WorkoutCompletionFormatter.buildFriendsShareCaption(summary, unitSystem),
+                            visibility = SocialVisibility.FRIENDS
+                        )
+                        trainingVm.clearCompletedSummary()
+                        selectedTab = MainTab.FRIENDS
+                    }
+                },
+                onShareExternal = {
+                    ExportService.shareTextSummary(
+                        context = context,
+                        title = "ScienceLift Workout Complete",
+                        text = WorkoutCompletionFormatter.buildExternalShareText(summary, unitSystem)
+                    )
+                },
+                onDone = { trainingVm.clearCompletedSummary() }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp)
+            )
+        }
         return
     }
 
@@ -641,41 +735,64 @@ private fun AuthenticatedScienceLiftApp(
         activeProgram?.days?.firstOrNull { it.dayKey == key }
     }
     if (selectedDayTemplate != null) {
-        val thisWeek = remember(resumeTick) { currentWeekKey() }
-        val isDoneThisWeek = workouts.any {
-            it.weekKey == thisWeek &&
-                it.dayKey == selectedDayTemplate.dayKey &&
-                (selectedDayTemplate.restDay || it.activityType == com.example.data.ActivityType.STRENGTH.name)
+        val selectedWeekKey = remember(scheduleWeekOffset, resumeTick) {
+            com.example.data.ScheduleReorderHelper.weekKeyForOffset(scheduleWeekOffset)
+        }
+        val selectedWeekWorkouts = remember(workouts, selectedWeekKey) {
+            workouts.filter { it.weekKey == selectedWeekKey }
+        }
+        val detailStatuses = remember(activeProgram?.days, selectedWeekWorkouts, scheduleWeekOffset, resumeTick) {
+            com.example.data.ScheduleDayStatusResolver.resolveWeekStatuses(
+                days = activeProgram?.days.orEmpty(),
+                thisWeekWorkouts = selectedWeekWorkouts,
+                todayKey = com.example.data.todayDayKey(),
+                weekOffset = scheduleWeekOffset
+            )
+        }
+        val detailStatus = detailStatuses[selectedDayTemplate.dayKey]?.status
+        val isDoneInSelectedWeek = detailStatus == com.example.data.ScheduleDayStatus.COMPLETED
+        val isMissedInSelectedWeek = detailStatus == com.example.data.ScheduleDayStatus.MISSED
+        val workoutTarget = remember(scheduleWeekOffset, selectedDayTemplate.dayKey, resumeTick) {
+            com.example.data.ScheduleReorderHelper.resolveWorkoutTarget(
+                weekOffset = scheduleWeekOffset,
+                dayKey = selectedDayTemplate.dayKey
+            )
         }
         WorkoutDetailScreen(
             day = selectedDayTemplate,
-            isCompletedThisWeek = isDoneThisWeek,
+            isCompletedThisWeek = isDoneInSelectedWeek,
             unitSystem = unitSystem,
             exerciseLibrary = exercises,
             onBack = { selectedDetailDayKey = null },
-            onStartWorkout = { requestStartWorkoutDay(selectedDayTemplate) },
+            onStartWorkout = { requestStartWorkoutDay(selectedDayTemplate, workoutTarget) },
             onUpdateDay = trainingVm::updateDayInActiveProgram,
             onSaveNewExercise = { trainingVm.saveCustomExercise(it, isNew = true) },
-            onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
+            onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName },
+            targetDateLabel = workoutTarget.dateLabel,
+            isMissed = isMissedInSelectedWeek
         )
-        pendingReplaceWorkoutDay?.let { newDay ->
+        pendingReplaceWorkoutTarget?.let { (newDay, newTarget) ->
             val currentDraft = activeDraft
             if (currentDraft != null) {
                 ReplaceActiveWorkoutDialog(
                     currentTitle = currentDraft.title,
                     newTitle = newDay.title,
                     onResumeCurrent = {
-                        pendingReplaceWorkoutDay = null
+                        pendingReplaceWorkoutTarget = null
                         selectedDetailDayKey = null
                         showActiveWorkout = true
                     },
                     onReplaceAndStart = {
-                        pendingReplaceWorkoutDay = null
+                        pendingReplaceWorkoutTarget = null
                         selectedDetailDayKey = null
-                        trainingVm.startWorkoutFromDay(newDay)
+                        trainingVm.startWorkoutFromDay(
+                            day = newDay,
+                            targetWeekKey = newTarget?.weekKey ?: currentWeekKey(),
+                            scheduledDateMillis = newTarget?.scheduledDateMillis
+                        )
                         showActiveWorkout = true
                     },
-                    onDismiss = { pendingReplaceWorkoutDay = null }
+                    onDismiss = { pendingReplaceWorkoutTarget = null }
                 )
             }
         }
@@ -780,7 +897,7 @@ private fun AuthenticatedScienceLiftApp(
                                 onSyncHealthConnect = { trainingVm.refreshHealthConnect(showFeedback = true) },
                                 onInstallHealthConnect = openHealthConnectInstall,
                                 onOpenHealthConnectSettings = openHealthConnectSettings,
-                                onStartWorkoutDay = requestStartWorkoutDay,
+                                onStartWorkoutDay = { day -> requestStartWorkoutDay(day, null) },
                                 onOpenScheduleTab = { selectedTab = MainTab.WORKOUT },
                                 onOpenProgressTab = { selectedTab = MainTab.PROGRESS },
                                 onOpenAiCoach = { showAiCoach = true },
@@ -796,7 +913,13 @@ private fun AuthenticatedScienceLiftApp(
                                 isSavingWorkout = isSavingWorkout,
                                 onResumeActiveWorkout = { showActiveWorkout = true },
                                 onSelectDay = { day -> selectedDetailDayKey = day.dayKey },
-                                onStartDayWorkout = requestStartWorkoutDay,
+                                onStartDayWorkout = { day ->
+                                    val target = com.example.data.ScheduleReorderHelper.resolveWorkoutTarget(
+                                        weekOffset = scheduleWeekOffset,
+                                        dayKey = day.dayKey
+                                    )
+                                    requestStartWorkoutDay(day, target)
+                                },
                                 onSwitchProgram = { progId ->
                                     trainingVm.updateProfileSettings(activeProgramId = progId)
                                 },
@@ -806,7 +929,9 @@ private fun AuthenticatedScienceLiftApp(
                                 onLogRestActivity = trainingVm::logRestDayActivity,
                                 onDeleteRestActivity = trainingVm::deleteWorkoutSession,
                                 onOpenAiCoach = { showAiCoach = true },
-                                resumeTick = resumeTick
+                                resumeTick = resumeTick,
+                                weekOffset = scheduleWeekOffset,
+                                onWeekOffsetChange = { scheduleWeekOffset = it }
                             )
 
                             MainTab.PROGRESS -> ProgressAnalyticsScreen(
@@ -820,13 +945,14 @@ private fun AuthenticatedScienceLiftApp(
                                         socialVm.shareWorkoutToFeed(
                                             profile = profile,
                                             session = session,
-                                            caption = "Logged ${session.title} — ${session.prCount} PRs!",
+                                            caption = WorkoutCompletionFormatter.buildFriendsShareCaption(session, unitSystem),
                                             visibility = SocialVisibility.FRIENDS
                                         )
                                         selectedTab = MainTab.FRIENDS
                                     }
                                 },
-                                onDeleteSession = trainingVm::deleteWorkoutSession
+                                onDeleteSession = trainingVm::deleteWorkoutSession,
+                                onRescheduleSessionDate = trainingVm::rescheduleWorkoutSessionDate
                             )
 
                             MainTab.FRIENDS -> FriendsSocialScreen(
@@ -911,54 +1037,30 @@ private fun AuthenticatedScienceLiftApp(
     }
 
     // Confirm before overwriting a paused active workout
-    pendingReplaceWorkoutDay?.let { newDay ->
+    pendingReplaceWorkoutTarget?.let { (newDay, newTarget) ->
         val currentDraft = activeDraft
         if (currentDraft != null) {
             ReplaceActiveWorkoutDialog(
                 currentTitle = currentDraft.title,
                 newTitle = newDay.title,
                 onResumeCurrent = {
-                    pendingReplaceWorkoutDay = null
+                    pendingReplaceWorkoutTarget = null
                     showActiveWorkout = true
                 },
                 onReplaceAndStart = {
-                    pendingReplaceWorkoutDay = null
-                    trainingVm.startWorkoutFromDay(newDay)
+                    pendingReplaceWorkoutTarget = null
+                    trainingVm.startWorkoutFromDay(
+                        day = newDay,
+                        targetWeekKey = newTarget?.weekKey ?: currentWeekKey(),
+                        scheduledDateMillis = newTarget?.scheduledDateMillis
+                    )
                     showActiveWorkout = true
                 },
-                onDismiss = { pendingReplaceWorkoutDay = null }
+                onDismiss = { pendingReplaceWorkoutTarget = null }
             )
         }
     }
 
-    // Post-workout Celebration & Social Share Dialog
-    completedSummary?.let { summary ->
-        WorkoutCompletedDialog(
-            session = summary,
-            unitSystem = unitSystem,
-            onShareToFriends = {
-                profile?.let { p ->
-                    socialVm.shareWorkoutToFeed(
-                        profile = p,
-                        session = summary,
-                        caption = "Crushed ${summary.title}! ${summary.prCount} new PRs logged on ScienceLift.",
-                        visibility = SocialVisibility.FRIENDS
-                    )
-                }
-                trainingVm.clearCompletedSummary()
-                selectedTab = MainTab.FRIENDS
-            },
-            onShareExternal = {
-                ExportService.shareTextSummary(
-                    context = context,
-                    title = "ScienceLift Workout Complete",
-                    text = "Completed ${summary.title} (${(summary.durationSeconds / 60).coerceAtLeast(1)} min, ${summary.totalVolumeLbs.toInt()} lbs volume, ${summary.prCount} PRs) on ScienceLift!"
-                )
-                trainingVm.clearCompletedSummary()
-            },
-            onDismiss = { trainingVm.clearCompletedSummary() }
-        )
-    }
 }
 
 @Composable

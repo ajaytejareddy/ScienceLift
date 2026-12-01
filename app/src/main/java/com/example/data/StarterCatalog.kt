@@ -63,7 +63,7 @@ object StarterCatalog {
         // Upper (Playlist: Upper — PLT08gK1pZM86qjfuI5xqMLNy8aZ2YQhQQ)
         ExerciseDefinition("ex_incline_db_press", uid, "Low Incline Dumbbell Press", "Chest", listOf("Shoulders", "Triceps"), "Dumbbell", false, 120, "chest_upper", false, "Set bench to 15-30 degrees; control the stretch.", videoUrl("kpzUeELReEA", PLAYLIST_UPPER)),
         ExerciseDefinition("ex_pec_deck_fly", uid, "Pec-Deck Machine Fly", "Chest", emptyList(), "Machine", false, 90, "chest_mid", false, "Keep chest proud and pause 1s at peak contraction.", videoUrl("rnV3y1P7894", PLAYLIST_UPPER)),
-        ExerciseDefinition("ex_lat_pulldown", uid, "Lat Pulldowns", "Back", listOf("Biceps", "Shoulders"), "Cable", false, 120, "upper_back", false, "Drive elbows down toward hips.", videoUrl("AvYZZhEl7Xk", PLAYLIST_UPPER)),
+        ExerciseDefinition("ex_lat_pulldown", uid, "Lat Pulldowns", "Back", listOf("Biceps", "Shoulders"), "Cable", false, 120, "lats", false, "Drive elbows down toward hips.", videoUrl("AvYZZhEl7Xk", PLAYLIST_UPPER)),
         ExerciseDefinition("ex_half_kneeling_row", uid, "Half-Kneeling Cable Row", "Back", listOf("Biceps"), "Cable", true, 90, "lats", false, "Keep torso square; pull elbow tight to side.", videoUrl("tTev-zsqR4A", PLAYLIST_UPPER)),
         ExerciseDefinition("ex_rope_oh_tricep", uid, "Rope Overhead Tricep Extensions", "Triceps", emptyList(), "Cable", false, 90, "triceps", false, "Maximize long-head stretch behind head.", videoUrl("7yoTblFCUQM", PLAYLIST_PUSH)),
         ExerciseDefinition("ex_db_preacher_curl", uid, "Dumbbell Preacher Curl", "Biceps", listOf("Wrist Flexors"), "Dumbbell", true, 90, "biceps", false, "Full controlled extension at the bottom.", videoUrl("02TvQZiVdic", PLAYLIST_UPPER)),

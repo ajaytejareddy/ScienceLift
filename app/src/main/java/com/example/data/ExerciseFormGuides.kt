@@ -94,7 +94,8 @@ object ExerciseFormGuides {
             id = "ex_lat_pulldown",
             aliases = setOf("lat pulldowns", "lat pulldown", "wide grip lat pulldown"),
             muscles = listOf(
-                MuscleAnatomyBadge("Mid/Upper Back", "upper_back", isPrimary = true),
+                MuscleAnatomyBadge("Lats", "lats", isPrimary = true),
+                MuscleAnatomyBadge("Mid/Upper Back", "upper_back", isPrimary = false),
                 MuscleAnatomyBadge("Biceps", "biceps", isPrimary = false),
                 MuscleAnatomyBadge("Rear Delts", "rear_delts", isPrimary = false)
             ),

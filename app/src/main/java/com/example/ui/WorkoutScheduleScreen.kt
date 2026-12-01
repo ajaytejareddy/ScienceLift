@@ -126,18 +126,25 @@ fun WorkoutScheduleScreen(
     onDeleteRestActivity: (String) -> Unit = {},
     onOpenAiCoach: () -> Unit,
     resumeTick: Int = 0,
-    todayKeyOverride: String? = null
+    todayKeyOverride: String? = null,
+    weekOffset: Int? = null,
+    onWeekOffsetChange: ((Int) -> Unit)? = null
 ) {
     val ext = LocalScienceLiftColors.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val today = remember(resumeTick, todayKeyOverride) { todayKeyOverride ?: todayDayKey() }
-    var weekOffset by remember { mutableIntStateOf(0) }
-    val selectedWeekKey = remember(weekOffset, resumeTick) {
-        ScheduleReorderHelper.weekKeyForOffset(weekOffset)
+    var internalWeekOffset by remember { mutableIntStateOf(0) }
+    val activeWeekOffset = weekOffset ?: internalWeekOffset
+    val setWeekOffset: (Int) -> Unit = { next ->
+        internalWeekOffset = next
+        onWeekOffsetChange?.invoke(next)
     }
-    val selectedWeekRange = remember(weekOffset, resumeTick) {
-        ScheduleReorderHelper.weekDateRangeLabel(weekOffset)
+    val selectedWeekKey = remember(activeWeekOffset, resumeTick) {
+        ScheduleReorderHelper.weekKeyForOffset(activeWeekOffset)
+    }
+    val selectedWeekRange = remember(activeWeekOffset, resumeTick) {
+        ScheduleReorderHelper.weekDateRangeLabel(activeWeekOffset)
     }
     val todayFormatted = remember(today, resumeTick) {
         SimpleDateFormat("MMM d", Locale.US).format(Date()).uppercase(Locale.US)
@@ -163,7 +170,7 @@ fun WorkoutScheduleScreen(
 
     val latestProgramDays by rememberUpdatedState(programDays)
     val latestOnReorderDays by rememberUpdatedState(onReorderDays)
-    val canDragSchedule by rememberUpdatedState(weekOffset >= 0)
+    val canDragSchedule by rememberUpdatedState(activeWeekOffset >= 0)
     val rowSpacingPx = with(density) { 12.dp.toPx() }
 
     val selectedWeekWorkouts = remember(workouts, selectedWeekKey) {
@@ -392,7 +399,7 @@ fun WorkoutScheduleScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = ScheduleReorderHelper.weekHeaderTitle(weekOffset),
+                            text = ScheduleReorderHelper.weekHeaderTitle(activeWeekOffset),
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -421,7 +428,7 @@ fun WorkoutScheduleScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             IconButton(
-                                onClick = { if (weekOffset > -52) weekOffset-- },
+                                onClick = { if (activeWeekOffset > -52) setWeekOffset(activeWeekOffset - 1) },
                                 modifier = Modifier.testTag("week_prev_button")
                             ) {
                                 Icon(
@@ -441,21 +448,21 @@ fun WorkoutScheduleScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.testTag("week_range_label")
                                 )
-                                if (weekOffset != 0) {
+                                if (activeWeekOffset != 0) {
                                     Text(
                                         text = "Back to This Week",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .clickable { weekOffset = 0 }
+                                            .clickable { setWeekOffset(0) }
                                             .padding(horizontal = 8.dp, vertical = 2.dp)
                                             .testTag("week_reset_today_button")
                                     )
                                 }
                             }
                             IconButton(
-                                onClick = { if (weekOffset < 12) weekOffset++ },
+                                onClick = { if (activeWeekOffset < 12) setWeekOffset(activeWeekOffset + 1) },
                                 modifier = Modifier.testTag("week_next_button")
                             ) {
                                 Icon(
@@ -467,7 +474,7 @@ fun WorkoutScheduleScreen(
                         }
                     }
 
-                    if (weekOffset >= 0) {
+                    if (activeWeekOffset >= 0) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -568,20 +575,23 @@ fun WorkoutScheduleScreen(
                         },
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    val dayStatusMap = remember(localDays, selectedWeekWorkouts, today, weekOffset) {
+                    val dayStatusMap = remember(localDays, selectedWeekWorkouts, today, activeWeekOffset) {
                         ScheduleDayStatusResolver.resolveWeekStatuses(
                             days = localDays,
                             thisWeekWorkouts = selectedWeekWorkouts,
                             todayKey = today,
-                            weekOffset = weekOffset
+                            weekOffset = activeWeekOffset
                         )
                     }
                     localDays.forEachIndexed { index, day ->
                         val resolved = dayStatusMap[day.dayKey]
                         val dayStatus = resolved?.status ?: if (day.restDay) ScheduleDayStatus.REST else ScheduleDayStatus.UPCOMING
                         val extraCount = resolved?.extraCount ?: 0
-                        val isToday = weekOffset == 0 && day.dayKey == today
+                        val isToday = activeWeekOffset == 0 && day.dayKey == today
                         val isBeingDragged = draggedIndex == index
+                        val backdateLabel = remember(activeWeekOffset, day.dayKey, resumeTick) {
+                            ScheduleReorderHelper.resolveWorkoutTarget(activeWeekOffset, day.dayKey).dateLabel
+                        }
 
                         ScheduleDayRow(
                             day = day,
@@ -589,6 +599,7 @@ fun WorkoutScheduleScreen(
                             todayDateLabel = todayFormatted,
                             dayStatus = dayStatus,
                             extraCount = extraCount,
+                            backdateLabel = backdateLabel,
                             isDragging = isBeingDragged,
                             dragTranslationY = if (isBeingDragged) dragOffsetY else 0f,
                             modifier = Modifier
@@ -651,8 +662,8 @@ fun WorkoutScheduleScreen(
         val existingRest = selectedWeekWorkouts.firstOrNull {
             it.dayKey.equals(key, ignoreCase = true) && it.activityType != ActivityType.STRENGTH.name
         }
-        val targetDateMillis = ScheduleReorderHelper.dateMillisForWeekDay(weekOffset, key)
-        val targetDateLabel = ScheduleReorderHelper.shortDateLabelForWeekDay(weekOffset, key)
+        val targetDateMillis = ScheduleReorderHelper.dateMillisForWeekDay(activeWeekOffset, key)
+        val targetDateLabel = ScheduleReorderHelper.shortDateLabelForWeekDay(activeWeekOffset, key)
         LogRestActivityDialog(
             dayKey = key,
             dateLabel = targetDateLabel,
@@ -708,6 +719,7 @@ private fun ScheduleDayRow(
     todayDateLabel: String,
     dayStatus: ScheduleDayStatus,
     extraCount: Int,
+    backdateLabel: String? = null,
     isDragging: Boolean = false,
     dragTranslationY: Float = 0f,
     modifier: Modifier = Modifier,
@@ -1058,7 +1070,7 @@ private fun ScheduleDayRow(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Start Workout Now") },
+                                    text = { Text(if (backdateLabel != null) "Log Workout for $backdateLabel" else "Start Workout Now") },
                                     onClick = {
                                         menuExpanded = false
                                         onStartDirect()

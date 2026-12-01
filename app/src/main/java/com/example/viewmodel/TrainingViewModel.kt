@@ -674,7 +674,11 @@ class TrainingViewModel(
 
     // --- ACTIVE WORKOUT SESSION ENGINE ---
 
-    fun startWorkoutFromDay(day: DayTemplate) {
+    fun startWorkoutFromDay(
+        day: DayTemplate,
+        targetWeekKey: String = currentWeekKey(),
+        scheduledDateMillis: Long? = null
+    ) {
         val prog = activeProgram.value
         val pastWorkouts = (workoutsState.value as? UiState.Success)?.data ?: emptyList()
 
@@ -735,11 +739,14 @@ class TrainingViewModel(
         restTimerJob?.cancel()
         NotificationHelper.cancelRestCompleteAlarm(getApplication())
 
+        val resolvedTargetWeek = targetWeekKey.ifBlank { currentWeekKey() }
         val newDraft = ActiveWorkoutDraft(
             programId = prog?.id ?: "prog_ulppl",
             dayKey = day.dayKey,
             title = day.title,
             focusSubtitle = day.focusSubtitle,
+            targetWeekKey = resolvedTargetWeek,
+            scheduledDateMillis = scheduledDateMillis,
             startedAtMillis = System.currentTimeMillis(),
             elapsedSeconds = 0,
             exercises = exerciseDrafts
@@ -984,6 +991,11 @@ class TrainingViewModel(
     }
 
     fun toggleWarmupSetCompleted(exerciseIndex: Int, warmupIndex: Int) {
+        val currentDraft = _activeDraft.value ?: return
+        val targetEx = currentDraft.exercises.getOrNull(exerciseIndex) ?: return
+        val targetSet = targetEx.warmupSets.getOrNull(warmupIndex) ?: return
+        val becomingCompleted = !targetSet.completed
+
         updateActiveDraft { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
@@ -1011,6 +1023,16 @@ class TrainingViewModel(
                     }
                 }
             )
+        }
+
+        val warmupTimerLabel = "${targetEx.name} (Warm-up)"
+        if (becomingCompleted) {
+            startRestTimer(seconds = 30, exerciseName = warmupTimerLabel)
+        } else if (
+            (_activeDraft.value?.restTimerRemainingSec ?: 0) > 0 &&
+            _activeDraft.value?.restTimerExerciseName == warmupTimerLabel
+        ) {
+            stopRestTimer()
         }
     }
 
@@ -1149,6 +1171,7 @@ class TrainingViewModel(
     }
 
     fun discardActiveWorkout() {
+        if (_isSavingWorkout.value) return
         elapsedJob?.cancel()
         restTimerJob?.cancel()
         activeRestSessionId = ""
@@ -1157,7 +1180,7 @@ class TrainingViewModel(
         persistDraftSnapshot(null)
     }
 
-    fun finishActiveWorkout(onSaved: () -> Unit = {}) {
+    fun finishActiveWorkout(sessionNotes: String = "", onSaved: () -> Unit = {}) {
         if (_isSavingWorkout.value) return
         val draft = _activeDraft.value ?: return
         val loggedExercises = draft.exercises.map { ex ->
@@ -1178,11 +1201,21 @@ class TrainingViewModel(
         }
         val totalVol = loggedExercises.sumOf { ex -> ex.sets.sumOf { it.volumeLbs() } }
         val prCount = loggedExercises.count { it.hitPr }
+        val combinedNotes = listOf(sessionNotes.trim(), draft.sessionNotes.trim())
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
+            .take(900)
+
+        val nowMillis = System.currentTimeMillis()
+        val resolvedWeekKey = draft.targetWeekKey.ifBlank { currentWeekKey() }
+        val backdatedMillis = draft.scheduledDateMillis?.coerceAtMost(nowMillis - 2_000L)
+        val createdAtTs = backdatedMillis?.let { Timestamp(Date(it)) } ?: Timestamp.now()
 
         val session = WorkoutSession(
             programId = draft.programId,
             dayKey = draft.dayKey,
-            weekKey = currentWeekKey(),
+            weekKey = resolvedWeekKey,
             title = draft.title,
             focusSubtitle = draft.focusSubtitle,
             durationSeconds = draft.elapsedSeconds.coerceAtLeast(60),
@@ -1190,7 +1223,8 @@ class TrainingViewModel(
             prCount = prCount,
             activityType = ActivityType.STRENGTH.name,
             exercises = loggedExercises,
-            notes = draft.sessionNotes.takeIf { it.isNotBlank() }
+            notes = combinedNotes.takeIf { it.isNotBlank() },
+            createdAt = backdatedMillis?.let { Timestamp(Date(it)) }
         )
 
         _isSavingWorkout.value = true
@@ -1198,10 +1232,12 @@ class TrainingViewModel(
             val savedSession = session.copy(
                 id = "demo_session_${UUID.randomUUID().toString().take(8)}",
                 userId = "demo_local",
-                createdAt = Timestamp.now(),
+                createdAt = createdAtTs,
                 updatedAt = Timestamp.now()
             )
-            _demoWorkouts.update { listOf(savedSession) + it }
+            _demoWorkouts.update { list ->
+                (listOf(savedSession) + list).sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
             elapsedJob?.cancel()
             restTimerJob?.cancel()
             activeRestSessionId = ""
@@ -1226,7 +1262,7 @@ class TrainingViewModel(
         }
 
         val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
-        val projectedSessions = listOf(session.copy(createdAt = Timestamp.now())) + existingSessions
+        val projectedSessions = listOf(session.copy(createdAt = createdAtTs)) + existingSessions
         val newTotalWorkouts = projectedSessions.size
         val newTotalVolumeLbs = projectedSessions.sumOf { it.totalVolumeLbs }
         val newActiveDays = countDistinctTrainingDays(projectedSessions)
@@ -1237,10 +1273,11 @@ class TrainingViewModel(
                     session = session,
                     newTotalWorkouts = newTotalWorkouts,
                     newTotalVolumeLbs = newTotalVolumeLbs,
-                    newStreakDays = newActiveDays.coerceAtLeast(1)
+                    newStreakDays = newActiveDays.coerceAtLeast(1),
+                    createdAtMillis = backdatedMillis
                 )
                 if (res.isSuccess) {
-                    val saved = session.copy(id = res.getOrThrow())
+                    val saved = session.copy(id = res.getOrThrow(), createdAt = createdAtTs)
                     elapsedJob?.cancel()
                     restTimerJob?.cancel()
                     activeRestSessionId = ""
@@ -1373,6 +1410,56 @@ class TrainingViewModel(
                 }
             } finally {
                 _isSavingWorkout.value = false
+            }
+        }
+    }
+
+    fun rescheduleWorkoutSessionDate(session: WorkoutSession, newDateMillis: Long) {
+        if (session.id.isBlank()) return
+        val safeMillis = newDateMillis.coerceAtMost(System.currentTimeMillis() - 1_000L)
+        val (newDayKey, newWeekKey, dateLabel) = com.example.data.ScheduleReorderHelper.dateMetadataForMillis(safeMillis)
+        val newCreatedAtTs = Timestamp(Date(safeMillis))
+
+        if (isDemoMode) {
+            _demoWorkouts.update { list ->
+                list.map { item ->
+                    if (item.id == session.id) {
+                        item.copy(
+                            dayKey = newDayKey,
+                            weekKey = newWeekKey,
+                            createdAt = newCreatedAtTs,
+                            updatedAt = Timestamp.now()
+                        )
+                    } else {
+                        item
+                    }
+                }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            _statusMessage.value = "Moved ${session.title} to $dateLabel"
+            return
+        }
+
+        val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        val projectedSessions = existingSessions.map { item ->
+            if (item.id == session.id) {
+                item.copy(dayKey = newDayKey, weekKey = newWeekKey, createdAt = newCreatedAtTs)
+            } else {
+                item
+            }
+        }
+        val newStreakDays = countDistinctTrainingDays(projectedSessions)
+        viewModelScope.launch {
+            val res = repo!!.updateWorkoutSessionDate(
+                workoutId = session.id,
+                newDayKey = newDayKey,
+                newWeekKey = newWeekKey,
+                newCreatedAtMillis = safeMillis,
+                newStreakDays = newStreakDays
+            )
+            _statusMessage.value = if (res.isSuccess) {
+                "Moved ${session.title} to $dateLabel"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Could not update workout date"
             }
         }
     }

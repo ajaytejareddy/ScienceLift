@@ -314,8 +314,7 @@ service cloud.firestore {
                          isOwner(userId) &&
                          isValidId(workoutId) &&
                          incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'focusSubtitle', 'durationSeconds', 'totalVolumeLbs', 'prCount', 'exercises', 'notes', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['dayKey', 'weekKey', 'createdAt', 'title', 'focusSubtitle', 'durationSeconds', 'totalVolumeLbs', 'prCount', 'exercises', 'notes', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(workoutId);
       }

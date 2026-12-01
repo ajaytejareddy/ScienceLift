@@ -304,6 +304,41 @@ test("User subcollections (programs, exercises, workouts, insights): owner CRUD 
   await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("workouts").get());
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("workouts").doc("sess_01").get());
 
+  // Owner can reschedule a workout session to an earlier date (dayKey, weekKey, createdAt <= request.time)
+  const twoWeeksAgo = pastDate(14 * 24 * 60 * 60 * 1000);
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("workouts").doc("sess_01").update({
+      dayKey: "MON",
+      weekKey: "2026-W46",
+      createdAt: twoWeeksAgo,
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Reject future createdAt when rescheduling
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("workouts").doc("sess_01").update({
+      dayKey: "WED",
+      weekKey: "2026-W50",
+      createdAt: new Date(Date.now() + 60000),
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Reject cross-user reschedule & immutable userId tampering
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).collection("workouts").doc("sess_01").update({
+      dayKey: "FRI",
+      weekKey: "2026-W46",
+      createdAt: twoWeeksAgo,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("workouts").doc("sess_01").update({
+      userId: BOB_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
   await assertSucceeds(
     alice.collection("users").doc(ALICE_UID).collection("insights").doc("rev_01").set({
       userId: ALICE_UID,

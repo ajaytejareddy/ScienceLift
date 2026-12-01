@@ -90,6 +90,8 @@ object ActiveWorkoutDraftStore {
             put("dayKey", draft.dayKey)
             put("title", draft.title)
             put("focusSubtitle", draft.focusSubtitle)
+            put("targetWeekKey", draft.targetWeekKey)
+            draft.scheduledDateMillis?.let { put("scheduledDateMillis", it) }
             put("startedAtMillis", draft.startedAtMillis)
             put("elapsedSeconds", draft.elapsedSeconds)
             put("restTimerRemainingSec", draft.restTimerRemainingSec)
@@ -154,11 +156,18 @@ object ActiveWorkoutDraftStore {
             )
         }
 
+        val scheduledDateMillis = if (obj.has("scheduledDateMillis") && !obj.isNull("scheduledDateMillis")) {
+            obj.optLong("scheduledDateMillis").takeIf { it > 0L }
+        } else {
+            null
+        }
         return ActiveWorkoutDraft(
             programId = obj.optString("programId"),
             dayKey = obj.optString("dayKey"),
             title = obj.optString("title"),
             focusSubtitle = obj.optString("focusSubtitle"),
+            targetWeekKey = obj.optString("targetWeekKey"),
+            scheduledDateMillis = scheduledDateMillis,
             startedAtMillis = startedAt,
             elapsedSeconds = elapsed,
             exercises = exercises,

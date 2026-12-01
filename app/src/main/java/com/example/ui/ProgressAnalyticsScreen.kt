@@ -21,18 +21,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.AnalyticsTimeframe
+import com.example.data.ScheduleReorderHelper
 import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
 import com.example.data.WorkoutSession
@@ -50,8 +58,10 @@ import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricSmall
 import com.example.viewmodel.WeeklyAnalyticsSnapshot
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProgressAnalyticsScreen(
     analytics: WeeklyAnalyticsSnapshot,
@@ -60,7 +70,8 @@ fun ProgressAnalyticsScreen(
     onSelectTimeframe: (AnalyticsTimeframe) -> Unit = {},
     unitSystem: UnitSystem,
     onShareSession: (WorkoutSession) -> Unit,
-    onDeleteSession: (String) -> Unit
+    onDeleteSession: (String) -> Unit,
+    onRescheduleSessionDate: (WorkoutSession, Long) -> Unit = { _, _ -> }
 ) {
     val ext = LocalScienceLiftColors.current
     val filteredWorkouts = remember(workouts, selectedTimeframe) {
@@ -72,13 +83,15 @@ fun ProgressAnalyticsScreen(
     var selectedExercise by remember(exerciseNames) {
         mutableStateOf(exerciseNames.firstOrNull().orEmpty())
     }
+    var reschedulingSession by remember { mutableStateOf<WorkoutSession?>(null) }
     val dateFmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.US) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp),
+                .widthIn(max = 640.dp)
+                .testTag("progress_analytics_list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -309,13 +322,28 @@ fun ProgressAnalyticsScreen(
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        IconButton(onClick = { onShareSession(session) }) {
-                                            Icon(Icons.Default.Share, contentDescription = "Share workout", tint = MaterialTheme.colorScheme.primary)
+                                        TextButton(
+                                            onClick = { reschedulingSession = session },
+                                            modifier = Modifier.testTag("edit_date_${session.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CalendarMonth,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Edit Date")
                                         }
-                                        IconButton(onClick = { onDeleteSession(session.id) }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete session", tint = MaterialTheme.colorScheme.error)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { onShareSession(session) }) {
+                                                Icon(Icons.Default.Share, contentDescription = "Share workout", tint = MaterialTheme.colorScheme.primary)
+                                            }
+                                            IconButton(onClick = { onDeleteSession(session.id) }) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Delete session", tint = MaterialTheme.colorScheme.error)
+                                            }
                                         }
                                     }
                                 }
@@ -326,6 +354,60 @@ fun ProgressAnalyticsScreen(
             }
 
             item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+
+    reschedulingSession?.let { targetSession ->
+        val todayUtcMidnight = remember {
+            ScheduleReorderHelper.localMillisToUtcDatePickerMillis(System.currentTimeMillis())
+        }
+        val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+        val initialUtcMillis = remember(targetSession.id, targetSession.createdAt) {
+            val localMs = targetSession.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+            ScheduleReorderHelper.localMillisToUtcDatePickerMillis(localMs).coerceAtMost(todayUtcMidnight)
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialUtcMillis,
+            yearRange = (currentYear - 5)..currentYear,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= todayUtcMidnight
+                override fun isSelectableYear(year: Int): Boolean = year <= currentYear
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { reschedulingSession = null },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pickedUtc = datePickerState.selectedDateMillis
+                        if (pickedUtc != null) {
+                            val localNoonMillis = ScheduleReorderHelper.utcDatePickerMillisToLocalNoonMillis(pickedUtc)
+                            onRescheduleSessionDate(targetSession, localNoonMillis)
+                        }
+                        reschedulingSession = null
+                    },
+                    enabled = datePickerState.selectedDateMillis != null,
+                    modifier = Modifier.testTag("confirm_edit_date_button")
+                ) {
+                    Text("Save Date")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { reschedulingSession = null }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            DatePicker(
+                state = datePickerState,
+                title = {
+                    Text(
+                        text = "Move \"${targetSession.title}\" to",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 24.dp, top = 16.dp, end = 12.dp)
+                    )
+                }
+            )
         }
     }
 }

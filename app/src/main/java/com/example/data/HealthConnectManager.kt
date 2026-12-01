@@ -615,12 +615,24 @@ class HealthConnectManager(private val context: Context) {
         startedAtMillis: Long?
     ): Result<Unit> {
         return try {
-            val endInstant = Instant.now()
+            val nowInstant = Instant.now()
             val durationSec = session.durationSeconds.coerceAtLeast(60).toLong()
-            val startInstant = if (startedAtMillis != null && startedAtMillis < endInstant.toEpochMilli() - 30_000L) {
-                Instant.ofEpochMilli(startedAtMillis)
+            val sessionCreatedMillis = session.createdAt?.toDate()?.time
+            val isBackdated = sessionCreatedMillis != null &&
+                sessionCreatedMillis < nowInstant.toEpochMilli() - 60L * 60L * 1000L
+            val startInstant: Instant
+            val endInstant: Instant
+            if (isBackdated) {
+                startInstant = Instant.ofEpochMilli(sessionCreatedMillis)
+                val computedEnd = startInstant.plusSeconds(durationSec)
+                endInstant = if (computedEnd.isAfter(nowInstant)) nowInstant else computedEnd
             } else {
-                endInstant.minusSeconds(durationSec)
+                endInstant = nowInstant
+                startInstant = if (startedAtMillis != null && startedAtMillis < endInstant.toEpochMilli() - 30_000L) {
+                    Instant.ofEpochMilli(startedAtMillis)
+                } else {
+                    endInstant.minusSeconds(durationSec)
+                }
             }
             val zoneRules = ZoneId.systemDefault().rules
             val startOffset = zoneRules.getOffset(startInstant)

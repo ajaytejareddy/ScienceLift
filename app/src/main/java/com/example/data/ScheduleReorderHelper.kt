@@ -138,6 +138,119 @@ object ScheduleReorderHelper {
     }
 
     /**
+     * Resolves whether starting a strength workout on ([weekOffset], [dayKey]) should backdate to
+     * that past calendar day or log as a live session for the current week.
+     *
+     * Any calendar day strictly before today (all days in past weeks, plus earlier days in the
+     * current week) backdates to 12:00 local time on that date. Today and future days log live
+     * into the current week with a null scheduled timestamp (so Firestore uses serverTimestamp).
+     */
+    fun resolveWorkoutTarget(
+        weekOffset: Int,
+        dayKey: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): WorkoutDateTarget {
+        val dayIndex = ORDERED_DAYS.indexOf(dayKey.uppercase(Locale.US)).coerceIn(0, 6)
+        val targetCal = Calendar.getInstance(timeZone, Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            timeInMillis = nowMillis
+            add(Calendar.WEEK_OF_YEAR, weekOffset)
+            set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+            add(Calendar.DAY_OF_YEAR, dayIndex)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val todayCal = Calendar.getInstance(timeZone, Locale.US).apply {
+            timeInMillis = nowMillis
+        }
+        val targetDayOrdinal = targetCal.get(Calendar.YEAR) * 1000 + targetCal.get(Calendar.DAY_OF_YEAR)
+        val todayDayOrdinal = todayCal.get(Calendar.YEAR) * 1000 + todayCal.get(Calendar.DAY_OF_YEAR)
+
+        return if (targetDayOrdinal < todayDayOrdinal) {
+            val fmt = SimpleDateFormat("EEE, MMM d", Locale.US).apply { this.timeZone = timeZone }
+            WorkoutDateTarget(
+                weekKey = weekKeyForCalendar(targetCal),
+                scheduledDateMillis = targetCal.timeInMillis.coerceAtMost(nowMillis - 2_000L),
+                dateLabel = fmt.format(java.util.Date(targetCal.timeInMillis)),
+                isBackdated = true
+            )
+        } else {
+            WorkoutDateTarget(
+                weekKey = weekKeyForCalendar(todayCal),
+                scheduledDateMillis = null,
+                dateLabel = null,
+                isBackdated = false
+            )
+        }
+    }
+
+    /**
+     * Converts a Material 3 DatePicker UTC midnight timestamp into local 12:00 PM on that same
+     * calendar year/month/day so negative UTC offsets never shift the selected day backward.
+     */
+    fun utcDatePickerMillisToLocalNoonMillis(
+        utcMidnightMillis: Long,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Long {
+        val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), Locale.US).apply {
+            timeInMillis = utcMidnightMillis
+        }
+        val localCal = Calendar.getInstance(timeZone, Locale.US).apply {
+            clear()
+            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return localCal.timeInMillis
+    }
+
+    /**
+     * Converts a local timestamp into the UTC midnight value expected by Material 3 DatePicker.
+     */
+    fun localMillisToUtcDatePickerMillis(
+        localMillis: Long,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Long {
+        val localCal = Calendar.getInstance(timeZone, Locale.US).apply {
+            timeInMillis = localMillis
+        }
+        val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), Locale.US).apply {
+            clear()
+            set(Calendar.YEAR, localCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, localCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, localCal.get(Calendar.DAY_OF_MONTH))
+        }
+        return utcCal.timeInMillis
+    }
+
+    /**
+     * Computes `(dayKey, weekKey, shortDateLabel)` (e.g. `("TUE", "2026-W47", "Tue, Nov 17")`) for a
+     * local epoch timestamp.
+     */
+    fun dateMetadataForMillis(
+        dateMillis: Long,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Triple<String, String, String> {
+        val cal = Calendar.getInstance(timeZone, Locale.US).apply {
+            firstDayOfWeek = Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            timeInMillis = dateMillis
+        }
+        val dayKey = dayKeyForCalendar(cal)
+        val weekKey = weekKeyForCalendar(cal)
+        val fmt = SimpleDateFormat("EEE, MMM d", Locale.US).apply { this.timeZone = timeZone }
+        return Triple(dayKey, weekKey, fmt.format(java.util.Date(dateMillis)))
+    }
+
+    /**
      * Updates an existing session in place by [WorkoutSession.id], or prepends it if new.
      */
     fun upsertSessionInList(
@@ -149,6 +262,13 @@ object ScheduleReorderHelper {
         return sessions.toMutableList().apply { set(idx, updated) }
     }
 }
+
+data class WorkoutDateTarget(
+    val weekKey: String,
+    val scheduledDateMillis: Long?,
+    val dateLabel: String?,
+    val isBackdated: Boolean
+)
 
 enum class ScheduleDayStatus {
     COMPLETED,

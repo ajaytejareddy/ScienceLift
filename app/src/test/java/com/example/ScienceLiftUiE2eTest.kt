@@ -40,6 +40,8 @@ import com.example.ui.InviteOnlyAccessScreen
 import com.example.ui.ProfileSettingsScreen
 import com.example.ui.ProgressAnalyticsScreen
 import com.example.ui.SoftUpdateBanner
+import com.example.ui.WorkoutCompleteScreen
+import com.example.ui.WorkoutDetailScreen
 import com.example.ui.WorkoutScheduleScreen
 import com.example.ui.theme.ScienceLiftTheme
 import com.example.ui.theme.ThemeMode
@@ -94,7 +96,7 @@ class ScienceLiftUiE2eTest {
                     unitSystem = UnitSystem.LBS,
                     exerciseLibrary = emptyList(),
                     onMinimize = {},
-                    onFinish = { finishCalled = true },
+                    onFinish = { _ -> finishCalled = true },
                     onDiscard = {},
                     onToggleExpand = {},
                     onUpdateNotes = { _, _ -> },
@@ -127,8 +129,9 @@ class ScienceLiftUiE2eTest {
     }
 
     @Test
-    fun `active workout confirms before finishing with partial sets`() {
+    fun `active workout confirms before finishing with partial sets and opens post-workout check-in sheet`() {
         var finishCalls = 0
+        var capturedNotes = ""
         val partialDraft = ActiveWorkoutDraft(
             programId = "prog_ulppl",
             dayKey = "MON",
@@ -156,7 +159,10 @@ class ScienceLiftUiE2eTest {
                     unitSystem = UnitSystem.LBS,
                     exerciseLibrary = emptyList(),
                     onMinimize = {},
-                    onFinish = { finishCalls += 1 },
+                    onFinish = { notes ->
+                        finishCalls += 1
+                        capturedNotes = notes
+                    },
                     onDiscard = {},
                     onToggleExpand = {},
                     onUpdateNotes = { _, _ -> },
@@ -188,7 +194,25 @@ class ScienceLiftUiE2eTest {
 
         composeRule.onNodeWithText("Finish & Save").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("post_workout_checkin_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("How’d it go today?").assertIsDisplayed()
+        assertEquals(0, finishCalls)
+
+        // Tapping empty space / title inside the sheet must NOT fall through to scrim dismiss
+        composeRule.onNodeWithText("How’d it go today?").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("post_workout_checkin_sheet").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("checkin_mood_great").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("checkin_tag_hit_prs").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("checkin_continue_button").performClick()
+        composeRule.waitForIdle()
+
         assertEquals(1, finishCalls)
+        assertTrue(capturedNotes.contains("Feeling: Great"))
+        assertTrue(capturedNotes.contains("Hit PRs"))
     }
 
     @Test
@@ -1003,6 +1027,140 @@ class ScienceLiftUiE2eTest {
         assertEquals("rest_saved_1", lastCapturedExistingId)
         assertEquals("Editing existing rest activity must not duplicate records", 1, savedWorkoutsState.value.size)
     }
+
+    @Test
+    fun `workout complete screen displays milestone, stat cards, volume equivalent, and share actions`() {
+        var sharedToFriends = false
+        var sharedExternal = false
+        var doneClicked = false
+
+        val session = WorkoutSession(
+            id = "sess_complete_84",
+            title = "Upper",
+            focusSubtitle = "Strength & Hypertrophy",
+            durationSeconds = 112 * 60,
+            totalVolumeLbs = 9_985.0,
+            prCount = 2,
+            notes = "Feeling: Great • Hit PRs, Energized"
+        )
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                WorkoutCompleteScreen(
+                    session = session,
+                    unitSystem = UnitSystem.LBS,
+                    totalWorkoutsCompleted = 84,
+                    userDisplayName = "AjayTeja",
+                    isDemoMode = false,
+                    onShareToFriends = { sharedToFriends = true },
+                    onShareExternal = { sharedExternal = true },
+                    onDone = { doneClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("workout_complete_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("complete_milestone_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("84 workouts complete").assertIsDisplayed()
+        composeRule.onNodeWithTag("complete_headline").assertIsDisplayed()
+        composeRule.onNodeWithTag("complete_stat_duration").assertIsDisplayed()
+        composeRule.onNodeWithText("112 minutes").assertIsDisplayed()
+        composeRule.onNodeWithTag("complete_stat_volume").assertIsDisplayed()
+        composeRule.onNodeWithText("9,985 lbs").assertIsDisplayed()
+        composeRule.onNodeWithTag("complete_stat_equivalent").assertIsDisplayed()
+        composeRule.onNodeWithTag("complete_stat_prs").assertIsDisplayed()
+        composeRule.onNodeWithText("2 new").assertIsDisplayed()
+        composeRule.onNodeWithTag("complete_reflection_banner").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("complete_external_share_button").performClick()
+        composeRule.onNodeWithTag("share_summary_friends_button").performClick()
+        composeRule.onNodeWithTag("complete_done_button").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(sharedExternal)
+        assertTrue(sharedToFriends)
+        assertTrue(doneClicked)
+    }
+
+    @Test
+    fun `workout detail screen shows missed past-date status and backdate CTA instead of current week completion`() {
+        val lowerDay = StarterCatalog.fiveDayUlpplProgram("u1").days.first { it.dayKey == "TUE" }
+        var started = false
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                WorkoutDetailScreen(
+                    day = lowerDay,
+                    isCompletedThisWeek = false,
+                    unitSystem = UnitSystem.LBS,
+                    exerciseLibrary = emptyList(),
+                    onBack = {},
+                    onStartWorkout = { started = true },
+                    onUpdateDay = {},
+                    onSaveNewExercise = {},
+                    targetDateLabel = "Tue, Nov 17",
+                    isMissed = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Missed • Tue, Nov 17").assertIsDisplayed()
+        composeRule.onNodeWithText("Log Workout for Tue, Nov 17").assertIsDisplayed()
+        composeRule.onNodeWithText("Completed Workout").assertDoesNotExist()
+        composeRule.onNodeWithTag("start_workout_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(started)
+    }
+
+    @Test
+    fun `progress workout history exposes Edit Date action and opens date picker dialog`() {
+        val nowTs = com.google.firebase.Timestamp.now()
+        val session = WorkoutSession(
+            id = "sess_move_1",
+            dayKey = "TUE",
+            weekKey = currentWeekKey(),
+            title = "Lower 1",
+            focusSubtitle = "Quad Focused",
+            durationSeconds = 2700,
+            totalVolumeLbs = 12_400.0,
+            prCount = 1,
+            createdAt = nowTs
+        )
+        var rescheduledMillis: Long? = null
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                ProgressAnalyticsScreen(
+                    analytics = WeeklyAnalyticsSnapshot(),
+                    workouts = listOf(session),
+                    unitSystem = UnitSystem.LBS,
+                    onShareSession = {},
+                    onDeleteSession = {},
+                    onRescheduleSessionDate = { _, millis -> rescheduledMillis = millis }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("progress_analytics_list")
+            .performScrollToNode(hasTestTag("history_session_sess_move_1"))
+        composeRule.onNodeWithTag("history_session_sess_move_1").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("progress_analytics_list")
+            .performScrollToNode(hasTestTag("edit_date_sess_move_1"))
+        composeRule.onNodeWithTag("edit_date_sess_move_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Move \"Lower 1\" to").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_edit_date_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull("Confirming Edit Date dialog must invoke onRescheduleSessionDate", rescheduledMillis)
+    }
 }
+
 
 

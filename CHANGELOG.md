@@ -4,6 +4,22 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.4.5] - Workout Complete Redesign, Stronger Rest Alerts & Status Bar Icon
+
+### Added & Improved
+- **Upgraded Workout Finish Experience:** Finishing a session now opens a translucent **"How’d it go today?"** check-in sheet (`Not great` / `Great` + contextual tags, or `Skip`) with gesture-bar safe spacing, followed by a full-screen **Workout Complete** celebration screen featuring your lifetime workout milestone pill, personalized headline, Duration, Volume lifted, fun scaled **"Equivalent to lifting..."** weight comparison, Personal records, a top-right Share icon, and a primary **Share to Friends** CTA.
+- **First-Run Notification Permission & Stronger Rest Alerts:** Fresh installs on Android 13+ now automatically prompt for notification permission on first entry, and rest-timer completion alerts fire on an upgraded high-priority alarm-category channel with sound and a strong 3-pulse max-amplitude vibration pattern.
+- **Full-Size Status Bar Notification Icon:** Replaced the padded adaptive launcher icon with a dedicated crisp `24dp` status bar notification icon so rest-timer and workout reminder notifications match the size and clarity of other system icons.
+- **Accurate Past-Week Strength Workout Backdating:** Opening a missed or past training day from a previous week now displays that week's real status and target date, shows a **PAST LOG** indicator during the session, and saves to that past week and date (including accurate Health Connect timestamps) instead of logging to the current week.
+- **Edit Logged Workout Date in History:** Expand any session under **Progress → Workout History** and tap **Edit Date** to move an already-logged workout to another calendar date without re-entering sets.
+
+## [1.4.4] - Warm-Up Timer, Tactile Haptics & Anatomy Fix
+
+### Improved & Fixed
+- **30-Second Warm-Up Rest Timer:** Checking off a warm-up set now automatically starts a 30-second rest countdown in the bottom rest bar (adjustable with `-15` / `+15` or `SKIP`).
+- **Lat Pulldowns Anatomy Image:** Updated **Lat Pulldowns** to use the **Lats** primary muscle diagram instead of upper back/traps (with Mid/Upper Back kept as a secondary muscle).
+- **Light Tactile Workout Haptics:** Added subtle, crisp haptic feedback when expanding/collapsing exercises or warm-ups, tapping the effort circle, selecting an effort level (`EASY` / `IDEAL` / `MAX EFFORT`), marking a set incomplete, or checking off a warm-up set.
+
 ## [1.4.3] - Live Workout Rest Sheet, Accurate PRs & Set Polish
 
 ### Improved & Fixed

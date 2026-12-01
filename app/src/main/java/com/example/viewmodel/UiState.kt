@@ -19,6 +19,8 @@ data class ActiveWorkoutDraft(
     val dayKey: String,
     val title: String,
     val focusSubtitle: String,
+    val targetWeekKey: String = "",
+    val scheduledDateMillis: Long? = null,
     val startedAtMillis: Long = System.currentTimeMillis(),
     val elapsedSeconds: Int = 0,
     val exercises: List<LoggedExerciseDraft> = emptyList(),

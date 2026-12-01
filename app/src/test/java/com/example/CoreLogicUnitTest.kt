@@ -17,11 +17,13 @@ import com.example.data.PreferencesRepository
 import com.example.data.ScheduleDayStatus
 import com.example.data.ScheduleDayStatusResolver
 import com.example.data.ScheduleReorderHelper
+import com.example.data.SessionMood
 import com.example.data.StarterCatalog
 import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
 import com.example.data.UpdateStatus
 import com.example.data.UserProfile
+import com.example.data.WorkoutCompletionFormatter
 import com.example.data.WorkoutProgram
 import com.example.data.WorkoutSession
 import com.example.data.weekKeyForCalendar
@@ -30,6 +32,7 @@ import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -803,7 +806,170 @@ class CoreLogicUnitTest {
         )
         assertEquals(listOf(true, false, false), afterUncheck.map { it.hitPr })
     }
+
+    @Test
+    fun `workout completion formatter builds scaled volume equivalents, reflection notes, headlines, and share text`() {
+        // Check-in note formatting and round-trip parsing
+        val formattedNote = WorkoutCompletionFormatter.formatCheckInNote(
+            mood = SessionMood.GREAT,
+            selectedTags = linkedSetOf("Hit PRs", "Energized"),
+            existingNotes = "Felt locked in on bench."
+        )
+        assertTrue(formattedNote.startsWith("Feeling: Great • Hit PRs, Energized"))
+        assertTrue(formattedNote.contains("Felt locked in on bench."))
+        assertEquals(
+            "Feeling: Great • Hit PRs, Energized",
+            WorkoutCompletionFormatter.parseCheckInSummary(formattedNote)
+        )
+        assertEquals(SessionMood.GREAT, WorkoutCompletionFormatter.parseMoodFromNotes(formattedNote))
+
+        val toughNote = WorkoutCompletionFormatter.formatCheckInNote(
+            mood = SessionMood.NOT_GREAT,
+            selectedTags = setOf("Low energy")
+        )
+        assertEquals(SessionMood.NOT_GREAT, WorkoutCompletionFormatter.parseMoodFromNotes(toughNote))
+        assertEquals("", WorkoutCompletionFormatter.formatCheckInNote(null, emptySet()))
+
+        // Volume equivalents across tiers + zero/tiny guard
+        assertEquals("Every focused rep counts", WorkoutCompletionFormatter.volumeEquivalent(0.0).headline)
+        assertEquals("200 red bricks", WorkoutCompletionFormatter.volumeEquivalent(1_000.0, seedKey = "").headline)
+        assertEquals("1,997 red bricks", WorkoutCompletionFormatter.volumeEquivalent(9_985.0, seedKey = "").headline)
+        assertEquals("25 grand pianos", WorkoutCompletionFormatter.volumeEquivalent(20_000.0, seedKey = "").headline)
+        assertEquals("12 compact cars", WorkoutCompletionFormatter.volumeEquivalent(36_000.0, seedKey = "").headline)
+
+        // Milestone badge, duration, and unit formatting
+        assertEquals("1st workout complete", WorkoutCompletionFormatter.milestoneBadgeText(1))
+        assertEquals("84 workouts complete", WorkoutCompletionFormatter.milestoneBadgeText(84))
+        assertEquals("1 minute", WorkoutCompletionFormatter.formatDurationLabel(40))
+        assertEquals("112 minutes", WorkoutCompletionFormatter.formatDurationLabel(112 * 60))
+        assertEquals("9,985 lbs", WorkoutCompletionFormatter.formatVolumeWithUnit(9_985.0, UnitSystem.LBS))
+
+        // Personalized headlines
+        val toughHeadline = WorkoutCompletionFormatter.buildHeadline("AjayTeja Reddy", 0, SessionMood.NOT_GREAT, 10)
+        assertEquals("AjayTeja", toughHeadline.highlightedName)
+        assertTrue(toughHeadline.prefix.contains("showed up"))
+
+        val prHeadline = WorkoutCompletionFormatter.buildHeadline("AjayTeja", 2, SessionMood.GREAT, 84)
+        assertTrue(prHeadline.prefix.contains("raised the bar"))
+
+        val singlePrHeadline = WorkoutCompletionFormatter.buildHeadline("AjayTeja", 1, null, 84)
+        assertTrue(singlePrHeadline.prefix.contains("personal record"))
+
+        // External share text & Friends feed captions (0, 1, and multiple PRs + Int.MIN_VALUE hashCode safety)
+        val session = WorkoutSession(
+            id = "sess_84",
+            title = "Upper",
+            durationSeconds = 112 * 60,
+            totalVolumeLbs = 9_985.0,
+            prCount = 2
+        )
+        val shareText = WorkoutCompletionFormatter.buildExternalShareText(session, UnitSystem.LBS)
+        assertTrue(shareText.contains("Upper"))
+        assertTrue(shareText.contains("112 minutes"))
+        assertTrue(shareText.contains("9,985 lbs"))
+        assertTrue(shareText.contains("2 new PRs"))
+
+        assertEquals(
+            "Crushed Upper (9,985 lbs lifted)",
+            WorkoutCompletionFormatter.buildFriendsShareCaption(session.copy(prCount = 0), UnitSystem.LBS)
+        )
+        assertEquals(
+            "Crushed Upper (9,985 lbs lifted) • 1 new PR!",
+            WorkoutCompletionFormatter.buildFriendsShareCaption(session.copy(prCount = 1), UnitSystem.LBS)
+        )
+        assertEquals(
+            "Crushed Upper (9,985 lbs lifted) • 2 new PRs!",
+            WorkoutCompletionFormatter.buildFriendsShareCaption(session, UnitSystem.LBS)
+        )
+
+        // "polygenelubricants".hashCode() == Int.MIN_VALUE — must never throw IndexOutOfBoundsException
+        assertEquals(Int.MIN_VALUE, "polygenelubricants".hashCode())
+        assertTrue(WorkoutCompletionFormatter.volumeEquivalent(9_985.0, seedKey = "polygenelubricants").headline.isNotBlank())
+        assertTrue(WorkoutCompletionFormatter.buildHeadline("AjayTeja", 0, null, 10, seedKey = "polygenelubricants").prefix.isNotBlank())
+    }
+
+    @Test
+    fun `resolveWorkoutTarget backdates past weeks and earlier current-week days while keeping today live`() {
+        val pst = java.util.TimeZone.getTimeZone("America/Los_Angeles")
+        // Tuesday, Dec 1, 2026 at 00:56 AM PST (ISO week 2026-W49)
+        val tuesdayDec1Early = Calendar.getInstance(pst, Locale.US).apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 1, 0, 56, 0)
+        }.timeInMillis
+
+        // 2 weeks ago Tuesday -> Nov 17, 2026 (2026-W47)
+        val twoWeeksAgoTue = ScheduleReorderHelper.resolveWorkoutTarget(
+            weekOffset = -2,
+            dayKey = "TUE",
+            nowMillis = tuesdayDec1Early,
+            timeZone = pst
+        )
+        assertTrue(twoWeeksAgoTue.isBackdated)
+        assertEquals("2026-W47", twoWeeksAgoTue.weekKey)
+        assertEquals("Tue, Nov 17", twoWeeksAgoTue.dateLabel)
+        assertNotNull(twoWeeksAgoTue.scheduledDateMillis)
+        val (dayKey, weekKey, label) = ScheduleReorderHelper.dateMetadataForMillis(twoWeeksAgoTue.scheduledDateMillis!!, pst)
+        assertEquals("TUE", dayKey)
+        assertEquals("2026-W47", weekKey)
+        assertEquals("Tue, Nov 17", label)
+
+        // Yesterday (Mon, Nov 30) in the same week -> backdated to Mon, Nov 30
+        val yesterdayMon = ScheduleReorderHelper.resolveWorkoutTarget(
+            weekOffset = 0,
+            dayKey = "MON",
+            nowMillis = tuesdayDec1Early,
+            timeZone = pst
+        )
+        assertTrue(yesterdayMon.isBackdated)
+        assertEquals("2026-W49", yesterdayMon.weekKey)
+        assertEquals("Mon, Nov 30", yesterdayMon.dateLabel)
+        assertNotNull(yesterdayMon.scheduledDateMillis)
+
+        // Today (Tue, Dec 1) -> live session (not backdated)
+        val todayTue = ScheduleReorderHelper.resolveWorkoutTarget(
+            weekOffset = 0,
+            dayKey = "TUE",
+            nowMillis = tuesdayDec1Early,
+            timeZone = pst
+        )
+        assertFalse(todayTue.isBackdated)
+        assertEquals("2026-W49", todayTue.weekKey)
+        assertNull(todayTue.scheduledDateMillis)
+        assertNull(todayTue.dateLabel)
+
+        // Future week -> live session in current week (never future-dated)
+        val nextWeekMon = ScheduleReorderHelper.resolveWorkoutTarget(
+            weekOffset = 1,
+            dayKey = "MON",
+            nowMillis = tuesdayDec1Early,
+            timeZone = pst
+        )
+        assertFalse(nextWeekMon.isBackdated)
+        assertEquals("2026-W49", nextWeekMon.weekKey)
+        assertNull(nextWeekMon.scheduledDateMillis)
+    }
+
+    @Test
+    fun `utc DatePicker midnight converts to exact same local calendar day in negative UTC offsets`() {
+        val pst = java.util.TimeZone.getTimeZone("America/Los_Angeles")
+        // Material 3 DatePicker returns 2026-11-17T00:00:00Z for Nov 17, 2026
+        val nov17UtcMidnight = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), Locale.US).apply {
+            clear()
+            set(2026, Calendar.NOVEMBER, 17, 0, 0, 0)
+        }.timeInMillis
+
+        val localNoon = ScheduleReorderHelper.utcDatePickerMillisToLocalNoonMillis(nov17UtcMidnight, pst)
+        val (dayKey, weekKey, label) = ScheduleReorderHelper.dateMetadataForMillis(localNoon, pst)
+        assertEquals("TUE", dayKey)
+        assertEquals("2026-W47", weekKey)
+        assertEquals("Tue, Nov 17", label)
+
+        // Round-trip back to UTC midnight for pre-selecting the DatePicker
+        val roundTrippedUtc = ScheduleReorderHelper.localMillisToUtcDatePickerMillis(localNoon, pst)
+        assertEquals(nov17UtcMidnight, roundTrippedUtc)
+    }
 }
+
 
 
 

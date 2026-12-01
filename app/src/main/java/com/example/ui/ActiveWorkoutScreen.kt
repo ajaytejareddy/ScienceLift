@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -74,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -88,7 +91,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffortLevel
 import com.example.data.ExerciseDefinition
 import com.example.data.UnitSystem
-import com.example.data.WorkoutSession
+import com.example.data.WorkoutCompletionFormatter
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricMedium
 import com.example.ui.theme.MonoMetricSmall
@@ -102,7 +105,7 @@ fun ActiveWorkoutScreen(
     exerciseLibrary: List<ExerciseDefinition>,
     isSaving: Boolean = false,
     onMinimize: () -> Unit,
-    onFinish: () -> Unit,
+    onFinish: (String) -> Unit,
     onDiscard: () -> Unit,
     onToggleExpand: (Int) -> Unit,
     onUpdateNotes: (Int, String) -> Unit,
@@ -123,12 +126,13 @@ fun ActiveWorkoutScreen(
     onStopRest: () -> Unit,
     onOpenExerciseGuide: (String, String) -> Unit
 ) {
-    BackHandler { onMinimize() }
+    BackHandler(enabled = !isSaving) { onMinimize() }
 
     val ext = LocalScienceLiftColors.current
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var showEmptyFinishDialog by remember { mutableStateOf(false) }
     var showPartialFinishConfirm by remember { mutableStateOf(false) }
+    var showCheckInSheet by remember { mutableStateOf(false) }
     var showAddExercise by remember { mutableStateOf(false) }
     var effortPickerTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
@@ -137,6 +141,7 @@ fun ActiveWorkoutScreen(
     val completedWorkingSets = draft.exercises.sumOf { ex -> ex.sets.count { it.completed } }
     val totalWorkingSets = draft.exercises.sumOf { it.sets.size }
 
+    val view = LocalView.current
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(
@@ -162,14 +167,26 @@ fun ActiveWorkoutScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(onClick = onMinimize) {
+                    IconButton(onClick = onMinimize, enabled = !isSaving) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Minimize workout")
                     }
                     Column(modifier = Modifier.weight(1f)) {
+                        val backdateHeader = remember(draft.scheduledDateMillis) {
+                            draft.scheduledDateMillis?.let { millis ->
+                                java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.US)
+                                    .format(java.util.Date(millis))
+                                    .uppercase(java.util.Locale.US)
+                            }
+                        }
                         Text(
-                            text = "LIVE SESSION • ${formatDurationTimer(draft.elapsedSeconds)}",
+                            text = if (backdateHeader != null) {
+                                "PAST LOG • $backdateHeader • ${formatDurationTimer(draft.elapsedSeconds)}"
+                            } else {
+                                "LIVE SESSION • ${formatDurationTimer(draft.elapsedSeconds)}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("active_workout_session_badge")
                         )
                         Text(
                             text = if (draft.focusSubtitle.isNotBlank()) "${draft.title} (${draft.focusSubtitle})" else draft.title,
@@ -187,7 +204,7 @@ fun ActiveWorkoutScreen(
                             isSaving -> Unit
                             completedWorkingSets == 0 -> showEmptyFinishDialog = true
                             completedWorkingSets < totalWorkingSets -> showPartialFinishConfirm = true
-                            else -> onFinish()
+                            else -> showCheckInSheet = true
                         }
                     },
                     enabled = !isSaving,
@@ -260,16 +277,34 @@ fun ActiveWorkoutScreen(
                     exerciseIndex = exIndex,
                     exercise = ex,
                     unitSystem = unitSystem,
-                    onToggleExpand = { onToggleExpand(exIndex) },
+                    onToggleExpand = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onToggleExpand(exIndex)
+                    },
                     onUpdateNotes = { onUpdateNotes(exIndex, it) },
                     onUpdateSet = { setIdx, weightLbs, reps -> onUpdateSet(exIndex, setIdx, weightLbs, reps) },
-                    onEffortCheckClick = { setIdx -> effortPickerTarget = exIndex to setIdx },
+                    onEffortCheckClick = { setIdx ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        effortPickerTarget = exIndex to setIdx
+                    },
                     onAddSet = { onAddSet(exIndex) },
-                    onToggleWarmupExpand = { onToggleWarmupExpand(exIndex) },
+                    onToggleWarmupExpand = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onToggleWarmupExpand(exIndex)
+                    },
                     onAddWarmupSet = { onAddWarmupSet(exIndex) },
                     onGenerateWarmupRamp = { onGenerateWarmupRamp(exIndex) },
                     onUpdateWarmupSet = { wIdx, weightLbs, reps -> onUpdateWarmupSet(exIndex, wIdx, weightLbs, reps) },
-                    onToggleWarmupComplete = { wIdx -> onToggleWarmupComplete(exIndex, wIdx) },
+                    onToggleWarmupComplete = { wIdx ->
+                        val wasCompleted = ex.warmupSets.getOrNull(wIdx)?.completed == true
+                        val feedback = when {
+                            wasCompleted -> HapticFeedbackConstants.CLOCK_TICK
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> HapticFeedbackConstants.CONFIRM
+                            else -> HapticFeedbackConstants.CONTEXT_CLICK
+                        }
+                        view.performHapticFeedback(feedback)
+                        onToggleWarmupComplete(exIndex, wIdx)
+                    },
                     onRemoveWarmupSet = { wIdx -> onRemoveWarmupSet(exIndex, wIdx) },
                     onStartRest = { onStartRest(ex.restSeconds, ex.name) },
                     onOpenFormGuide = { onOpenExerciseGuide(ex.exerciseId, ex.name) }
@@ -280,6 +315,7 @@ fun ActiveWorkoutScreen(
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = { showAddExercise = true },
+                    enabled = !isSaving,
                     border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -302,6 +338,7 @@ fun ActiveWorkoutScreen(
                 ) {
                     TextButton(
                         onClick = { showDiscardConfirm = true },
+                        enabled = !isSaving,
                         modifier = Modifier.testTag("discard_workout_button")
                     ) {
                         Text(
@@ -458,13 +495,31 @@ fun ActiveWorkoutScreen(
                     enabled = !isSaving,
                     onClick = {
                         showPartialFinishConfirm = false
-                        onFinish()
+                        showCheckInSheet = true
                     }
                 ) { Text("Finish & Save") }
             },
             dismissButton = {
                 TextButton(onClick = { showPartialFinishConfirm = false }) { Text("Keep Training") }
             }
+        )
+    }
+
+    if (showCheckInSheet) {
+        PostWorkoutCheckInSheet(
+            isSaving = isSaving,
+            onContinue = { mood, tags ->
+                if (!isSaving) {
+                    val note = WorkoutCompletionFormatter.formatCheckInNote(mood = mood, selectedTags = tags)
+                    onFinish(note)
+                }
+            },
+            onSkip = {
+                if (!isSaving) {
+                    onFinish("")
+                }
+            },
+            onDismiss = { if (!isSaving) showCheckInSheet = false }
         )
     }
 
@@ -1037,6 +1092,15 @@ private fun RateEffortLevelDialog(
     onDismiss: () -> Unit
 ) {
     val ext = LocalScienceLiftColors.current
+    val dialogView = LocalView.current
+    val triggerSelectHaptic: () -> Unit = {
+        val feedback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.CONTEXT_CLICK
+        }
+        dialogView.performHapticFeedback(feedback)
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1095,7 +1159,10 @@ private fun RateEffortLevelDialog(
                     dotColor = ext.effortEasy,
                     selected = selectedEffort == EffortLevel.EASY,
                     testTag = "effort_option_easy",
-                    onClick = { onSelectEffort(EffortLevel.EASY) }
+                    onClick = {
+                        triggerSelectHaptic()
+                        onSelectEffort(EffortLevel.EASY)
+                    }
                 )
 
                 EffortOptionCard(
@@ -1104,7 +1171,10 @@ private fun RateEffortLevelDialog(
                     dotColor = ext.effortModerate,
                     selected = selectedEffort == EffortLevel.MODERATE || selectedEffort == EffortLevel.HARD,
                     testTag = "effort_option_ideal",
-                    onClick = { onSelectEffort(EffortLevel.MODERATE) }
+                    onClick = {
+                        triggerSelectHaptic()
+                        onSelectEffort(EffortLevel.MODERATE)
+                    }
                 )
 
                 EffortOptionCard(
@@ -1113,12 +1183,18 @@ private fun RateEffortLevelDialog(
                     dotColor = ext.effortFailure,
                     selected = selectedEffort == EffortLevel.FAILURE,
                     testTag = "effort_option_max",
-                    onClick = { onSelectEffort(EffortLevel.FAILURE) }
+                    onClick = {
+                        triggerSelectHaptic()
+                        onSelectEffort(EffortLevel.FAILURE)
+                    }
                 )
 
                 if (isAlreadyCompleted) {
                     TextButton(
-                        onClick = onMarkIncomplete,
+                        onClick = {
+                            dialogView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onMarkIncomplete()
+                        },
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .testTag("mark_set_incomplete_button")
@@ -1212,81 +1288,6 @@ private fun EffortOptionCard(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun WorkoutCompletedDialog(
-    session: WorkoutSession,
-    unitSystem: UnitSystem,
-    onShareToFriends: () -> Unit,
-    onShareExternal: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val ext = LocalScienceLiftColors.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(Icons.Default.EmojiEvents, null, tint = ext.prGold, modifier = Modifier.size(36.dp))
-        },
-        title = {
-            Text("Session Complete!", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    session.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    SummaryStatPill("Volume", "${formatCompactVolume(unitSystem.fromLbs(session.totalVolumeLbs))} ${unitSystem.suffix}")
-                    SummaryStatPill("Duration", "${(session.durationSeconds / 60).coerceAtLeast(1)} min")
-                    SummaryStatPill("PRs", "${session.prCount}")
-                }
-                Spacer(Modifier.height(4.dp))
-                Button(
-                    onClick = onShareToFriends,
-                    modifier = Modifier.fillMaxWidth().testTag("share_summary_friends_button")
-                ) {
-                    Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Share to Friends Feed")
-                }
-                OutlinedButton(
-                    onClick = onShareExternal,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Share Summary Card Externally")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
-        }
-    )
-}
-
-@Composable
-private fun SummaryStatPill(label: String, value: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(value, style = MonoMetricMedium, color = MaterialTheme.colorScheme.onSurface)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

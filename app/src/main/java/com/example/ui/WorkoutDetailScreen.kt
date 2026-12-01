@@ -80,7 +80,9 @@ fun WorkoutDetailScreen(
     onStartWorkout: () -> Unit,
     onUpdateDay: (DayTemplate) -> Unit,
     onSaveNewExercise: (ExerciseDefinition) -> Unit,
-    onOpenExerciseGuide: (String, String) -> Unit = { _, _ -> }
+    onOpenExerciseGuide: (String, String) -> Unit = { _, _ -> },
+    targetDateLabel: String? = null,
+    isMissed: Boolean = false
 ) {
     BackHandler { onBack() }
 
@@ -136,7 +138,12 @@ fun WorkoutDetailScreen(
                             .testTag("start_workout_button")
                     ) {
                         Text(
-                            text = if (isCompletedThisWeek) "Log Workout Again" else "Start Workout",
+                            text = when {
+                                targetDateLabel != null && isCompletedThisWeek -> "Log Another for $targetDateLabel"
+                                targetDateLabel != null -> "Log Workout for $targetDateLabel"
+                                isCompletedThisWeek -> "Log Workout Again"
+                                else -> "Start Workout"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -184,16 +191,29 @@ fun WorkoutDetailScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    val statusLabel = when {
+                                        targetDateLabel != null && isCompletedThisWeek -> "Completed • $targetDateLabel"
+                                        targetDateLabel != null && isMissed -> "Missed • $targetDateLabel"
+                                        targetDateLabel != null -> "$targetDateLabel Workout"
+                                        isCompletedThisWeek -> "Completed Workout"
+                                        else -> "${day.dayKey} Workout"
+                                    }
+                                    val statusColor = when {
+                                        isMissed && !isCompletedThisWeek -> MaterialTheme.colorScheme.error
+                                        isCompletedThisWeek -> ext.emerald
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                     Text(
-                                        text = if (isCompletedThisWeek) "Completed Workout" else "${day.dayKey} Workout",
+                                        text = statusLabel,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = statusColor,
+                                        modifier = Modifier.testTag("workout_detail_status_label")
                                     )
                                     if (isCompletedThisWeek) {
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
                                             contentDescription = "Completed",
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = ext.emerald,
                                             modifier = Modifier.size(15.dp)
                                         )
                                     }

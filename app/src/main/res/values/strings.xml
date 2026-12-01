@@ -20,6 +20,8 @@
     <string name="channel_reminders_desc">Scheduled daily training reminders and consistency nudges.</string>
     <string name="channel_timer_name">Rest Timer &amp; Session Alerts</string>
     <string name="channel_timer_desc">Alerts when rest intervals complete during active workouts.</string>
+    <string name="channel_timer_no_vibrate_name">Rest Timer (No Vibration)</string>
+    <string name="channel_timer_no_vibrate_desc">Sound and banner rest-timer alerts with vibration disabled.</string>
     <string name="health_connect_privacy_title">Health Connect Privacy</string>
     <string name="health_connect_section_title">Health Connect &amp; Wearables</string>
     <string name="health_connect_connect_cta">Connect Health Connect</string>

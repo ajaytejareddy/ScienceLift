@@ -527,6 +527,46 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateWorkoutSessionDate(
+        workoutId: String,
+        newDayKey: String,
+        newWeekKey: String,
+        newCreatedAtMillis: Long,
+        newStreakDays: Int
+    ): Result<Unit> {
+        var path = "users/unknown/workouts/$workoutId"
+        return try {
+            val uid = requireUserId()
+            require(workoutId.isNotBlank()) { "Workout ID required to reschedule date" }
+            path = "users/$uid/workouts/$workoutId"
+            val safeCreatedAtMillis = newCreatedAtMillis.coerceAtMost(System.currentTimeMillis() - 1000L)
+            val batch = db.batch()
+            batch.update(
+                db.collection("users").document(uid).collection("workouts").document(workoutId),
+                mapOf(
+                    "dayKey" to newDayKey.take(10),
+                    "weekKey" to newWeekKey.take(16),
+                    "createdAt" to com.google.firebase.Timestamp(java.util.Date(safeCreatedAtMillis)),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("publicProfiles").document(uid),
+                mapOf(
+                    "currentStreakDays" to newStreakDays.coerceIn(0, 10_000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteWorkoutSession(
         workoutId: String,
         newTotalWorkouts: Int,

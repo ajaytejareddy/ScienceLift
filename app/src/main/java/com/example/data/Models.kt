@@ -309,18 +309,17 @@ data class SocialComment(
 
 val ORDERED_DAYS = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
-fun todayDayKey(): String {
-    val cal = Calendar.getInstance()
-    return when (cal.get(Calendar.DAY_OF_WEEK)) {
-        Calendar.MONDAY -> "MON"
-        Calendar.TUESDAY -> "TUE"
-        Calendar.WEDNESDAY -> "WED"
-        Calendar.THURSDAY -> "THU"
-        Calendar.FRIDAY -> "FRI"
-        Calendar.SATURDAY -> "SAT"
-        else -> "SUN"
-    }
+fun dayKeyForCalendar(cal: Calendar): String = when (cal.get(Calendar.DAY_OF_WEEK)) {
+    Calendar.MONDAY -> "MON"
+    Calendar.TUESDAY -> "TUE"
+    Calendar.WEDNESDAY -> "WED"
+    Calendar.THURSDAY -> "THU"
+    Calendar.FRIDAY -> "FRI"
+    Calendar.SATURDAY -> "SAT"
+    else -> "SUN"
 }
+
+fun todayDayKey(): String = dayKeyForCalendar(Calendar.getInstance())
 
 fun weekKeyForCalendar(cal: Calendar): String {
     val isoCal = (cal.clone() as Calendar).apply {
