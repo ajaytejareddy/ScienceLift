@@ -4,6 +4,13 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.4.3] - Live Workout Rest Sheet, Accurate PRs & Set Polish
+
+### Improved & Fixed
+- **Bottom-Docked Rest Timer Bar:** Moved the active rest countdown to a sleek, thumb-reachable bottom sheet (`Rest` · `-15` · `00:00` · `+15` · `SKIP`) with non-wrapping controls so **SKIP** and adjustment buttons always stay clean on every screen size.
+- **Accurate Single-Best PR Detection:** First-ever baseline sessions with no prior history no longer award false PR trophies on every set. When you beat a previous personal best across multiple sets, only your single highest-1RM set for that exercise receives the gold PR trophy (updating dynamically as you log or edit sets).
+- **Effort Checkmark Polish:** Completed set circles now display a crisp white checkmark centered inside the green, yellow, orange, or red effort indicator.
+
 ## [1.4.2] - Draggable Weekly Schedule, Week History & Calendar Analytics
 
 ### Added

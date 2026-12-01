@@ -768,6 +768,41 @@ class CoreLogicUnitTest {
         assertEquals(2400, afterEdit.first().durationSeconds)
         assertEquals(lastWeekKey, afterEdit.first().weekKey)
     }
+
+    @Test
+    fun `exercise PR flags ignore first-ever baseline sessions and mark only the single best PR set`() {
+        val set1 = LoggedSet(1, weightLbs = 40.0, reps = 11, effortLevel = EffortLevel.MODERATE.name, completed = true)
+        val set2 = LoggedSet(2, weightLbs = 40.0, reps = 12, effortLevel = EffortLevel.HARD.name, completed = true)
+        val set3 = LoggedSet(3, weightLbs = 40.0, reps = 12, effortLevel = EffortLevel.HARD.name, completed = true)
+
+        // 1. No prior history (historicalBest1Rm == 0.0) -> ZERO PR trophies on baseline session
+        val baseline = TrainingAnalyticsCalculator.recalculateExercisePrFlags(listOf(set1, set2), historicalBest1Rm = 0.0)
+        assertTrue("First-ever baseline session must not mark every set as PR", baseline.none { it.hitPr })
+
+        // 2. Prior best was 40 x 10 (e1RM = 53.33). Set 1 (40x11 = 54.67) and Set 2 (40x12 = 56.0) both beat it:
+        //    ONLY Set 2 (the single highest e1RM) should earn the PR trophy.
+        val priorBest = LoggedSet(1, weightLbs = 40.0, reps = 10, completed = true).estimatedOneRm()
+        val withTwoBetterSets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            listOf(set1, set2),
+            historicalBest1Rm = priorBest
+        )
+        assertFalse("Set 1 should lose PR once Set 2 beats it", withTwoBetterSets[0].hitPr)
+        assertTrue("Set 2 should hold the single PR trophy", withTwoBetterSets[1].hitPr)
+
+        // 3. Exact tie on Set 3 (40x12 again) -> earliest set achieving the PR (Set 2) keeps the trophy
+        val withTie = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            listOf(set1, set2, set3),
+            historicalBest1Rm = priorBest
+        )
+        assertEquals(listOf(false, true, false), withTie.map { it.hitPr })
+
+        // 4. Unchecking Set 2 & Set 3 restores PR trophy back to Set 1 (since Set 1 still beat priorBest)
+        val afterUncheck = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            listOf(set1, set2.copy(completed = false), set3.copy(completed = false)),
+            historicalBest1Rm = priorBest
+        )
+        assertEquals(listOf(true, false, false), afterUncheck.map { it.hitPr })
+    }
 }
 
 

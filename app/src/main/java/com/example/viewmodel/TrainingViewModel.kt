@@ -792,14 +792,17 @@ class TrainingViewModel(
                     else {
                         val updatedSets = ex.sets.mapIndexed { sIdx, set ->
                             if (sIdx != setIndex) set
-                            else {
-                                val temp = set.copy(weightLbs = weightLbs.coerceAtLeast(0.0), reps = reps.coerceAtLeast(0))
-                                val isPr = temp.completed && temp.estimatedOneRm() > 0.0 &&
-                                    (ex.historicalBest1Rm <= 0.0 || temp.estimatedOneRm() > ex.historicalBest1Rm)
-                                temp.copy(hitPr = isPr)
-                            }
+                            else set.copy(
+                                weightLbs = weightLbs.coerceAtLeast(0.0),
+                                reps = reps.coerceAtLeast(0)
+                            )
                         }
-                        ex.copy(sets = updatedSets)
+                        ex.copy(
+                            sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+                                sets = updatedSets,
+                                historicalBest1Rm = ex.historicalBest1Rm
+                            )
+                        )
                     }
                 }
             )
@@ -822,19 +825,23 @@ class TrainingViewModel(
             completed = true,
             effortLevel = effort.name
         )
-        val isPr = temp.estimatedOneRm() > 0.0 &&
-            (ex.historicalBest1Rm <= 0.0 || temp.estimatedOneRm() > ex.historicalBest1Rm)
 
         updateActiveDraft { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, item ->
                     if (eIdx != exerciseIndex) item
-                    else item.copy(
-                        sets = item.sets.mapIndexed { sIdx, s ->
-                            if (sIdx == setIndex) temp.copy(hitPr = isPr) else s
+                    else {
+                        val updatedSets = item.sets.mapIndexed { sIdx, s ->
+                            if (sIdx == setIndex) temp else s
                         }
-                    )
+                        item.copy(
+                            sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+                                sets = updatedSets,
+                                historicalBest1Rm = item.historicalBest1Rm
+                            )
+                        )
+                    }
                 }
             )
         }
@@ -850,11 +857,17 @@ class TrainingViewModel(
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, item ->
                     if (eIdx != exerciseIndex) item
-                    else item.copy(
-                        sets = item.sets.mapIndexed { sIdx, s ->
+                    else {
+                        val updatedSets = item.sets.mapIndexed { sIdx, s ->
                             if (sIdx == setIndex) s.copy(completed = false, hitPr = false) else s
                         }
-                    )
+                        item.copy(
+                            sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+                                sets = updatedSets,
+                                historicalBest1Rm = item.historicalBest1Rm
+                            )
+                        )
+                    }
                 }
             )
         }
@@ -1022,6 +1035,17 @@ class TrainingViewModel(
     }
 
     fun addExerciseToActiveWorkout(def: ExerciseDefinition) {
+        val pastWorkouts = (workoutsState.value as? UiState.Success)?.data ?: emptyList()
+        val previousSessionEx = pastWorkouts
+            .flatMap { it.exercises }
+            .firstOrNull { it.exerciseId == def.id || it.name.equals(def.name, ignoreCase = true) }
+        val best1Rm = pastWorkouts
+            .flatMap { it.exercises }
+            .filter { it.exerciseId == def.id || it.name.equals(def.name, ignoreCase = true) }
+            .flatMap { it.sets }
+            .filter { it.completed }
+            .maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+
         updateActiveDraft { draft ->
             draft ?: return@updateActiveDraft null
             val newEx = LoggedExerciseDraft(
@@ -1032,8 +1056,11 @@ class TrainingViewModel(
                 restSeconds = def.defaultRestSeconds,
                 targetRepRange = "8-12 reps" + if (def.unilateral) " per side" else "",
                 targetMinReps = 8,
-                notes = def.notes,
+                notes = previousSessionEx?.notes.orEmpty().ifBlank { def.notes },
                 expanded = true,
+                historicalBest1Rm = best1Rm,
+                previousWarmupSets = previousSessionEx?.warmupSets ?: emptyList(),
+                previousSets = previousSessionEx?.sets ?: emptyList(),
                 sets = (1..3).map {
                     LoggedSet(setNumber = it, weightLbs = 0.0, reps = 0, effortLevel = EffortLevel.MODERATE.name)
                 }

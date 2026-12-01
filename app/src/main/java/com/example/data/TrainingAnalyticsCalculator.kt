@@ -382,4 +382,36 @@ object TrainingAnalyticsCalculator {
         cal.set(Calendar.SECOND, 59)
         cal.set(Calendar.MILLISECOND, 999)
     }
+
+    /**
+     * Recomputes per-set PR badges for a single exercise inside an active session.
+     * - First-ever baseline sessions (`historicalBest1Rm <= 0.0`) never mark sets as PRs
+     *   because there is no prior recorded personal best to beat yet.
+     * - When prior history exists (`historicalBest1Rm > 0.0`), only the single completed set
+     *   with the highest estimated 1RM strictly beating `historicalBest1Rm` earns the PR trophy
+     *   (earliest set wins exact ties).
+     */
+    fun recalculateExercisePrFlags(
+        sets: List<LoggedSet>,
+        historicalBest1Rm: Double
+    ): List<LoggedSet> {
+        if (historicalBest1Rm <= 0.0) {
+            return sets.map { if (it.hitPr) it.copy(hitPr = false) else it }
+        }
+        var bestIndex = -1
+        var bestOneRm = historicalBest1Rm + 0.01
+        sets.forEachIndexed { idx, set ->
+            if (set.completed) {
+                val e1rm = set.estimatedOneRm()
+                if (e1rm > bestOneRm) {
+                    bestOneRm = e1rm
+                    bestIndex = idx
+                }
+            }
+        }
+        return sets.mapIndexed { idx, set ->
+            val shouldBePr = idx == bestIndex
+            if (set.hitPr == shouldBePr) set else set.copy(hitPr = shouldBePr)
+        }
+    }
 }

@@ -3,7 +3,11 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,9 +18,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,11 +76,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffortLevel
@@ -128,12 +137,13 @@ fun ActiveWorkoutScreen(
     val completedWorkingSets = draft.exercises.sumOf { ex -> ex.sets.count { it.completed } }
     val totalWorkingSets = draft.exercises.sumOf { it.sets.size }
 
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .statusBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Top Live Session Header (Built With Science inspired)
@@ -228,58 +238,18 @@ fun ActiveWorkoutScreen(
             }
         }
 
-        // Floating Rest Countdown Banner
-        AnimatedVisibility(visible = draft.restTimerRemainingSec > 0) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 640.dp)
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Timer, null, tint = MaterialTheme.colorScheme.primary)
-                        Column {
-                            Text(
-                                text = "REST ${formatDurationTimer(draft.restTimerRemainingSec)}",
-                                style = MonoMetricMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = draft.restTimerExerciseName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(onClick = { onAdjustRest(-15) }) { Text("-15s") }
-                        TextButton(onClick = { onAdjustRest(15) }) { Text("+15s") }
-                        TextButton(onClick = onStopRest) { Text("Skip") }
-                    }
-                }
-            }
-        }
-
         // Expandable Exercise Accordion List
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = if (draft.restTimerRemainingSec > 0) 14.dp else 14.dp + navBarBottomPadding
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             itemsIndexed(
@@ -339,6 +309,112 @@ fun ActiveWorkoutScreen(
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.titleSmall
                         )
+                    }
+                }
+            }
+        }
+
+        // Bottom-Docked Thumb-Friendly Rest Countdown Sheet
+        AnimatedVisibility(
+            visible = draft.restTimerRemainingSec > 0,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
+            val safeRestSec = draft.restTimerRemainingSec.coerceAtLeast(0)
+            val restMin = safeRestSec / 60
+            val restSec = safeRestSec % 60
+            val restClockText = String.format("%02d:%02d", restMin, restSec)
+
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, ext.cardBorder),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rest_timer_bottom_bar")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(top = 10.dp, bottom = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(ext.cardBorder)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 640.dp)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Rest",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                        TextButton(
+                            onClick = { onAdjustRest(-15) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("rest_minus_15_button")
+                        ) {
+                            Text(
+                                text = "-15",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Text(
+                            text = restClockText,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("rest_timer_countdown")
+                        )
+                        TextButton(
+                            onClick = { onAdjustRest(15) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("rest_plus_15_button")
+                        ) {
+                            Text(
+                                text = "+15",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        TextButton(
+                            onClick = onStopRest,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("rest_skip_button")
+                        ) {
+                            Text(
+                                text = "SKIP",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -799,7 +875,7 @@ private fun ActiveExerciseAccordionCard(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (set.completed) {
-                                            // Filled effort color circle with subtle outer halo
+                                            // Filled effort color circle with subtle outer halo & white checkmark
                                             Surface(
                                                 color = effortColor.copy(alpha = 0.25f),
                                                 shape = CircleShape,
@@ -808,10 +884,18 @@ private fun ActiveExerciseAccordionCard(
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(20.dp)
+                                                            .size(22.dp)
                                                             .clip(CircleShape)
-                                                            .background(effortColor)
-                                                    )
+                                                            .background(effortColor),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = "Set completed",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         } else {
