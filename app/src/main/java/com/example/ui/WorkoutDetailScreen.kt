@@ -689,13 +689,21 @@ fun AddExercisePickerDialog(
                     Text("Primary Muscle", style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(StarterCatalog.ALL_MUSCLES) { m ->
-                            FilterChip(selected = customMuscle == m, onClick = { customMuscle = m }, label = { Text(m) })
+                            FilterChip(
+                                selected = customMuscle == m,
+                                onClick = { customMuscle = m },
+                                label = { Text(m, maxLines = 1, softWrap = false) }
+                            )
                         }
                     }
                     Text("Equipment", style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(StarterCatalog.ALL_EQUIPMENT) { eq ->
-                            FilterChip(selected = customEquip == eq, onClick = { customEquip = eq }, label = { Text(eq) })
+                            FilterChip(
+                                selected = customEquip == eq,
+                                onClick = { customEquip = eq },
+                                label = { Text(eq, maxLines = 1, softWrap = false) }
+                            )
                         }
                     }
                 }

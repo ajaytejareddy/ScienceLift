@@ -20,6 +20,7 @@ import com.example.data.ExerciseDefinition
 import com.example.data.FitnessGoal
 import com.example.data.HealthConnectUiState
 import com.example.data.InstallSource
+import com.example.data.LoggedExercise
 import com.example.data.LoggedSet
 import com.example.data.ORDERED_DAYS
 import com.example.data.ExercisePrescription
@@ -32,6 +33,7 @@ import com.example.data.WorkoutSession
 import com.example.data.currentWeekKey
 import com.example.ui.ActiveWorkoutScreen
 import com.example.ui.AiCoachScreen
+import com.example.ui.CompletedWorkoutReviewScreen
 import com.example.ui.DashboardScreen
 import com.example.ui.ExerciseFormGuideScreen
 import com.example.ui.ForceUpdateScreen
@@ -1159,6 +1161,240 @@ class ScienceLiftUiE2eTest {
         composeRule.waitForIdle()
 
         assertNotNull("Confirming Edit Date dialog must invoke onRescheduleSessionDate", rescheduledMillis)
+    }
+
+    @Test
+    fun `active workout displays recovery zone, AI Adjust button, target hint pill, and directional arrows on Pixel 9 Pro`() {
+        var aiAdjustClicked = false
+        var appliedTarget: Pair<Int, Int>? = null
+        val plan = com.example.data.ProgressiveOverloadEngine.buildStaticExercisePlan(
+            previousSets = listOf(
+                LoggedSet(1, 100.0, 10, EffortLevel.MODERATE.name, completed = true)
+            ),
+            targetSetsCount = 1,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            primaryMuscle = "Quadriceps",
+            recoveryZone = com.example.data.RecoveryZone.GREEN,
+            recoveryScore = 84,
+            unitSystem = UnitSystem.LBS
+        )
+        val liveDraft = ActiveWorkoutDraft(
+            programId = "prog_ulppl",
+            dayKey = "TUE",
+            title = "Lower 1",
+            focusSubtitle = "Quad Focused",
+            recoveryZone = com.example.data.RecoveryZone.GREEN,
+            recoveryScore = 84,
+            exercises = listOf(
+                LoggedExerciseDraft(
+                    exerciseId = "ex_back_squat",
+                    name = "Barbell Back Squat",
+                    primaryMuscle = "Quadriceps",
+                    thumbnailKey = "lower",
+                    restSeconds = 180,
+                    targetRepRange = "6-10 reps",
+                    targetMinReps = 6,
+                    targetMaxReps = 10,
+                    equipment = "Barbell",
+                    expanded = true,
+                    previousSets = listOf(
+                        LoggedSet(1, 100.0, 10, EffortLevel.MODERATE.name, completed = true)
+                    ),
+                    sets = listOf(
+                        LoggedSet(1, 0.0, 0, EffortLevel.MODERATE.name, completed = false)
+                    ),
+                    overloadSummaryHint = plan.summaryHint,
+                    overloadRationale = plan.rationale,
+                    overloadSource = plan.source,
+                    setSuggestions = plan.setSuggestions
+                )
+            )
+        )
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                ActiveWorkoutScreen(
+                    draft = liveDraft,
+                    unitSystem = UnitSystem.LBS,
+                    exerciseLibrary = emptyList(),
+                    onRequestAiBoost = { aiAdjustClicked = true },
+                    onApplySetSuggestion = { exIdx, setIdx -> appliedTarget = exIdx to setIdx },
+                    onMinimize = {},
+                    onFinish = {},
+                    onDiscard = {},
+                    onToggleExpand = {},
+                    onUpdateNotes = { _, _ -> },
+                    onUpdateSet = { _, _, _, _ -> },
+                    onCompleteSetWithEffort = { _, _, _ -> },
+                    onUncheckSet = { _, _ -> },
+                    onAddSet = {},
+                    onToggleWarmupExpand = {},
+                    onAddWarmupSet = {},
+                    onGenerateWarmupRamp = {},
+                    onUpdateWarmupSet = { _, _, _, _ -> },
+                    onToggleWarmupComplete = { _, _ -> },
+                    onRemoveWarmupSet = { _, _ -> },
+                    onAddExercise = {},
+                    onSaveNewExercise = {},
+                    onStartRest = { _, _ -> },
+                    onAdjustRest = {},
+                    onStopRest = {},
+                    onOpenExerciseGuide = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("workout_recovery_zone_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("Green Recovery • 84%").assertIsDisplayed()
+        composeRule.onNodeWithTag("ai_adjust_workout_button").assertIsDisplayed().performClick()
+        assertTrue(aiAdjustClicked)
+
+        composeRule.onNodeWithTag("exercise_overload_hint_ex_back_squat").assertIsDisplayed()
+        composeRule.onNodeWithTag("weight_arrow_ex_back_squat_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("apply_overload_target_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0 to 0, appliedTarget)
+    }
+
+    @Test
+    fun `completed schedule day opens direct workout review without intermediate preview on Pixel 9 Pro`() {
+        val baseProgram = StarterCatalog.fiveDayUlpplProgram("u_test")
+        val thisWeek = currentWeekKey()
+        val completedMonSession = WorkoutSession(
+            id = "sess_mon_done",
+            weekKey = thisWeek,
+            dayKey = "MON",
+            title = "Upper",
+            focusSubtitle = "Strength & Hypertrophy",
+            durationSeconds = 45 * 60,
+            totalVolumeLbs = 8_640.0,
+            prCount = 1,
+            activityType = ActivityType.STRENGTH.name,
+            exercises = listOf(
+                LoggedExercise(
+                    exerciseId = "ex_incline_db_press",
+                    name = "Low Incline Dumbbell Press",
+                    primaryMuscle = "Chest",
+                    sets = listOf(
+                        LoggedSet(1, 40.0, 11, EffortLevel.MODERATE.name, completed = true)
+                    )
+                )
+            ),
+            createdAt = com.google.firebase.Timestamp.now()
+        )
+        var reviewedSession: WorkoutSession? = null
+        var previewedDayKey: String? = null
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                WorkoutScheduleScreen(
+                    activeProgram = baseProgram,
+                    allPrograms = listOf(baseProgram),
+                    workouts = listOf(completedMonSession),
+                    aiReviews = emptyList(),
+                    hasActiveDraft = false,
+                    onResumeActiveWorkout = {},
+                    onSelectDay = { previewedDayKey = it.dayKey },
+                    onStartDayWorkout = {},
+                    onSwitchProgram = {},
+                    onCreateCustomProgram = { _, _, _ -> },
+                    onLogRestActivity = { _, _, _, _, _, _, _, _ -> },
+                    onOpenAiCoach = {},
+                    onReviewCompletedSession = { reviewedSession = it },
+                    todayKeyOverride = "WED"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("day_status_complete_mon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("review_completed_day_mon", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tapping completed day card jumps straight to Review without opening preview screen
+        composeRule.onNodeWithTag("schedule_day_mon").performClick()
+        composeRule.waitForIdle()
+        assertEquals("sess_mon_done", reviewedSession?.id)
+        assertEquals(null, previewedDayKey)
+    }
+
+    @Test
+    fun `completed workout review screen shows expanded logged sets and saves edits on Pixel 9 Pro`() {
+        val nowMs = System.currentTimeMillis()
+        val priorSession = WorkoutSession(
+            id = "sess_prior",
+            dayKey = "MON",
+            title = "Upper",
+            activityType = ActivityType.STRENGTH.name,
+            createdAt = com.google.firebase.Timestamp(java.util.Date(nowMs - 7L * 24 * 60 * 60 * 1000)),
+            exercises = listOf(
+                LoggedExercise(
+                    exerciseId = "ex_incline_db_press",
+                    name = "Low Incline Dumbbell Press",
+                    primaryMuscle = "Chest",
+                    sets = listOf(
+                        LoggedSet(1, 40.0, 11, EffortLevel.MODERATE.name, completed = true)
+                    )
+                )
+            )
+        )
+        val currentSession = WorkoutSession(
+            id = "sess_current",
+            dayKey = "MON",
+            title = "Upper",
+            durationSeconds = 45 * 60,
+            totalVolumeLbs = 480.0,
+            prCount = 1,
+            activityType = ActivityType.STRENGTH.name,
+            createdAt = com.google.firebase.Timestamp(java.util.Date(nowMs)),
+            exercises = listOf(
+                LoggedExercise(
+                    exerciseId = "ex_incline_db_press",
+                    name = "Low Incline Dumbbell Press",
+                    primaryMuscle = "Chest",
+                    hitPr = true,
+                    sets = listOf(
+                        LoggedSet(1, 40.0, 12, EffortLevel.HARD.name, completed = true, hitPr = true)
+                    )
+                )
+            )
+        )
+        var savedExercises: List<LoggedExercise>? = null
+
+        composeRule.setContent {
+            ScienceLiftTheme(themeMode = ThemeMode.DARK) {
+                CompletedWorkoutReviewScreen(
+                    session = currentSession,
+                    allWorkouts = listOf(currentSession, priorSession),
+                    unitSystem = UnitSystem.LBS,
+                    onBack = {},
+                    onSaveChanges = { exList, _, _ -> savedExercises = exList },
+                    onShareSession = {},
+                    onOpenExerciseGuide = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Directly shows expanded logged sets & previous session comparison
+        composeRule.onNodeWithTag("completed_workout_review_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_exercise_card_ex_incline_db_press").assertIsDisplayed()
+        composeRule.onNodeWithText("40 × 11").assertIsDisplayed()
+        composeRule.onNodeWithText("Done").assertIsDisplayed()
+
+        // Add a set -> primary button switches to Save and persists updated exercise list
+        composeRule.onNodeWithTag("review_add_set_ex_incline_db_press").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_primary_action_button").performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull("Saving from review screen must invoke onSaveChanges", savedExercises)
+        assertEquals(2, savedExercises!!.first().sets.size)
     }
 }
 

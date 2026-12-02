@@ -22,11 +22,12 @@ object ActiveWorkoutDraftStore {
     fun save(context: Context, uid: String, draft: ActiveWorkoutDraft) {
         if (uid.isBlank()) return
         try {
-            val json = serializeDraft(draft)
+            val json = serializeDraft(draft).toString()
+            val encoded = LocalCryptoCipher.encrypt(json)
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_PREFIX + uid, json.toString())
+                .putString(KEY_PREFIX + uid, encoded)
                 .apply()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to persist active workout draft", e)
@@ -37,8 +38,13 @@ object ActiveWorkoutDraftStore {
         if (uid.isBlank()) return null
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_PREFIX + uid, null) ?: return null
+        val decrypted = LocalCryptoCipher.decrypt(raw)
+        if (decrypted == null) {
+            clear(context, uid)
+            return null
+        }
         return try {
-            val draft = deserializeDraft(JSONObject(raw))
+            val draft = deserializeDraft(JSONObject(decrypted))
             val ageMs = System.currentTimeMillis() - draft.startedAtMillis
             if (ageMs < 0L || ageMs > MAX_DRAFT_AGE_MS) {
                 clear(context, uid)
@@ -74,6 +80,8 @@ object ActiveWorkoutDraftStore {
                     put("restSeconds", ex.restSeconds)
                     put("targetRepRange", ex.targetRepRange)
                     put("targetMinReps", ex.targetMinReps)
+                    put("targetMaxReps", ex.targetMaxReps)
+                    put("equipment", ex.equipment)
                     put("notes", ex.notes)
                     put("expanded", ex.expanded)
                     put("warmupExpanded", ex.warmupExpanded)
@@ -82,6 +90,10 @@ object ActiveWorkoutDraftStore {
                     put("warmupSets", serializeSets(ex.warmupSets))
                     put("previousSets", serializeSets(ex.previousSets))
                     put("sets", serializeSets(ex.sets))
+                    put("overloadSummaryHint", ex.overloadSummaryHint)
+                    put("overloadRationale", ex.overloadRationale)
+                    put("overloadSource", ex.overloadSource.name)
+                    put("setSuggestions", serializeSuggestions(ex.setSuggestions))
                 }
             )
         }
@@ -93,12 +105,18 @@ object ActiveWorkoutDraftStore {
             put("targetWeekKey", draft.targetWeekKey)
             draft.scheduledDateMillis?.let { put("scheduledDateMillis", it) }
             put("startedAtMillis", draft.startedAtMillis)
+            put("lastActivityAtMillis", draft.lastActivityAtMillis)
+            put("accumulatedIdleSeconds", draft.accumulatedIdleSeconds)
             put("elapsedSeconds", draft.elapsedSeconds)
             put("restTimerRemainingSec", draft.restTimerRemainingSec)
             put("restTimerTotalSec", draft.restTimerTotalSec)
             put("restTimerExerciseName", draft.restTimerExerciseName)
             put("restTimerEndWallClockMs", draft.restTimerEndWallClockMs)
             put("sessionNotes", draft.sessionNotes)
+            put("recoveryZone", draft.recoveryZone.name)
+            draft.recoveryScore?.let { put("recoveryScore", it) }
+            put("aiBoostApplied", draft.aiBoostApplied)
+            put("aiSessionHeadline", draft.aiSessionHeadline)
             put("exercises", exercisesArr)
         }
     }
@@ -120,10 +138,36 @@ object ActiveWorkoutDraftStore {
         return arr
     }
 
+    private fun serializeSuggestions(suggestions: List<SetProgressionSuggestion>): JSONArray {
+        val arr = JSONArray()
+        suggestions.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("setNumber", s.setNumber)
+                    put("weightDirection", s.weightDirection.name)
+                    put("repsDirection", s.repsDirection.name)
+                    put("suggestedWeightLbs", s.suggestedWeightLbs)
+                    put("suggestedReps", s.suggestedReps)
+                    put("deltaLabel", s.deltaLabel)
+                    put("reason", s.reason)
+                    put("source", s.source.name)
+                }
+            )
+        }
+        return arr
+    }
+
     private fun deserializeDraft(obj: JSONObject): ActiveWorkoutDraft {
         val startedAt = obj.optLong("startedAtMillis", System.currentTimeMillis())
         val now = System.currentTimeMillis()
-        val elapsed = ((now - startedAt) / 1000L).toInt().coerceAtLeast(0)
+        val lastActivityAt = obj.optLong("lastActivityAtMillis", startedAt).coerceIn(startedAt, now)
+        val accumulatedIdle = obj.optInt("accumulatedIdleSeconds", 0).coerceAtLeast(0)
+        val elapsed = WorkoutIdleDurationTracker.computeActiveElapsedSeconds(
+            startedAtMillis = startedAt,
+            lastActivityAtMillis = lastActivityAt,
+            accumulatedIdleSeconds = accumulatedIdle,
+            nowMillis = now
+        )
         val restEndWall = obj.optLong("restTimerEndWallClockMs", 0L)
         val remainingRest = if (restEndWall > now) {
             ((restEndWall - now + 999L) / 1000L).toInt().coerceIn(0, 600)
@@ -135,6 +179,7 @@ object ActiveWorkoutDraftStore {
         val exArr = obj.optJSONArray("exercises") ?: JSONArray()
         for (i in 0 until exArr.length()) {
             val eObj = exArr.optJSONObject(i) ?: continue
+            val minReps = eObj.optInt("targetMinReps", 8)
             exercises.add(
                 LoggedExerciseDraft(
                     exerciseId = eObj.optString("exerciseId"),
@@ -143,7 +188,9 @@ object ActiveWorkoutDraftStore {
                     thumbnailKey = eObj.optString("thumbnailKey", "upper"),
                     restSeconds = eObj.optInt("restSeconds", 90),
                     targetRepRange = eObj.optString("targetRepRange"),
-                    targetMinReps = eObj.optInt("targetMinReps", 8),
+                    targetMinReps = minReps,
+                    targetMaxReps = eObj.optInt("targetMaxReps", (minReps + 4).coerceAtLeast(minReps)),
+                    equipment = eObj.optString("equipment", "Barbell"),
                     notes = eObj.optString("notes"),
                     expanded = eObj.optBoolean("expanded", i == 0),
                     warmupExpanded = eObj.optBoolean("warmupExpanded", false),
@@ -151,13 +198,22 @@ object ActiveWorkoutDraftStore {
                     previousWarmupSets = deserializeSets(eObj.optJSONArray("previousWarmupSets")),
                     warmupSets = deserializeSets(eObj.optJSONArray("warmupSets")),
                     previousSets = deserializeSets(eObj.optJSONArray("previousSets")),
-                    sets = deserializeSets(eObj.optJSONArray("sets"))
+                    sets = deserializeSets(eObj.optJSONArray("sets")),
+                    overloadSummaryHint = eObj.optString("overloadSummaryHint"),
+                    overloadRationale = eObj.optString("overloadRationale"),
+                    overloadSource = ProgressionSource.safeValueOf(eObj.optString("overloadSource")),
+                    setSuggestions = deserializeSuggestions(eObj.optJSONArray("setSuggestions"))
                 )
             )
         }
 
         val scheduledDateMillis = if (obj.has("scheduledDateMillis") && !obj.isNull("scheduledDateMillis")) {
             obj.optLong("scheduledDateMillis").takeIf { it > 0L }
+        } else {
+            null
+        }
+        val recoveryScore = if (obj.has("recoveryScore") && !obj.isNull("recoveryScore")) {
+            obj.optInt("recoveryScore")
         } else {
             null
         }
@@ -170,13 +226,19 @@ object ActiveWorkoutDraftStore {
             targetWeekKey = obj.optString("targetWeekKey"),
             scheduledDateMillis = scheduledDateMillis,
             startedAtMillis = startedAt,
+            lastActivityAtMillis = lastActivityAt,
+            accumulatedIdleSeconds = accumulatedIdle,
             elapsedSeconds = if (isBackdated) 0 else elapsed,
             exercises = exercises,
             restTimerRemainingSec = if (isBackdated) 0 else remainingRest,
             restTimerTotalSec = if (!isBackdated && remainingRest > 0) obj.optInt("restTimerTotalSec", remainingRest) else 0,
             restTimerExerciseName = if (!isBackdated && remainingRest > 0) obj.optString("restTimerExerciseName") else "",
             restTimerEndWallClockMs = if (!isBackdated && remainingRest > 0) restEndWall else 0L,
-            sessionNotes = obj.optString("sessionNotes")
+            sessionNotes = obj.optString("sessionNotes"),
+            recoveryZone = RecoveryZone.safeValueOf(obj.optString("recoveryZone")),
+            recoveryScore = recoveryScore,
+            aiBoostApplied = obj.optBoolean("aiBoostApplied", false),
+            aiSessionHeadline = obj.optString("aiSessionHeadline")
         )
     }
 
@@ -193,6 +255,27 @@ object ActiveWorkoutDraftStore {
                     effortLevel = sObj.optString("effortLevel", EffortLevel.MODERATE.name),
                     completed = sObj.optBoolean("completed", false),
                     hitPr = sObj.optBoolean("hitPr", false)
+                )
+            )
+        }
+        return result
+    }
+
+    private fun deserializeSuggestions(arr: JSONArray?): List<SetProgressionSuggestion> {
+        if (arr == null) return emptyList()
+        val result = mutableListOf<SetProgressionSuggestion>()
+        for (i in 0 until arr.length()) {
+            val sObj = arr.optJSONObject(i) ?: continue
+            result.add(
+                SetProgressionSuggestion(
+                    setNumber = sObj.optInt("setNumber", i + 1),
+                    weightDirection = ProgressionDirection.safeValueOf(sObj.optString("weightDirection")),
+                    repsDirection = ProgressionDirection.safeValueOf(sObj.optString("repsDirection")),
+                    suggestedWeightLbs = sObj.optDouble("suggestedWeightLbs", 0.0),
+                    suggestedReps = sObj.optInt("suggestedReps", 0),
+                    deltaLabel = sObj.optString("deltaLabel"),
+                    reason = sObj.optString("reason"),
+                    source = ProgressionSource.safeValueOf(sObj.optString("source"))
                 )
             )
         }

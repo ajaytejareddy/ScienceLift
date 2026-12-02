@@ -626,13 +626,20 @@ class HealthConnectManager(private val context: Context) {
                 startInstant = Instant.ofEpochMilli(sessionCreatedMillis)
                 val computedEnd = startInstant.plusSeconds(durationSec)
                 endInstant = if (computedEnd.isAfter(nowInstant)) nowInstant else computedEnd
+            } else if (startedAtMillis != null && startedAtMillis < nowInstant.toEpochMilli() - 30_000L) {
+                val wallClockSec = ((nowInstant.toEpochMilli() - startedAtMillis) / 1000L).coerceAtLeast(60L)
+                if (wallClockSec > durationSec + 60L) {
+                    // Long idle gap was excluded: log the actual active duration from workout start
+                    startInstant = Instant.ofEpochMilli(startedAtMillis)
+                    val computedEnd = startInstant.plusSeconds(durationSec)
+                    endInstant = if (computedEnd.isAfter(nowInstant)) nowInstant else computedEnd
+                } else {
+                    startInstant = Instant.ofEpochMilli(startedAtMillis)
+                    endInstant = nowInstant
+                }
             } else {
                 endInstant = nowInstant
-                startInstant = if (startedAtMillis != null && startedAtMillis < endInstant.toEpochMilli() - 30_000L) {
-                    Instant.ofEpochMilli(startedAtMillis)
-                } else {
-                    endInstant.minusSeconds(durationSec)
-                }
+                startInstant = endInstant.minusSeconds(durationSec)
             }
             val zoneRules = ZoneId.systemDefault().rules
             val startOffset = zoneRules.getOffset(startInstant)

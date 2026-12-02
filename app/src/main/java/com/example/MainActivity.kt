@@ -91,6 +91,7 @@ import com.example.ui.AccessVerificationLoadingScreen
 import com.example.ui.ActiveWorkoutScreen
 import com.example.ui.AiCoachScreen
 import com.example.ui.AuthScreen
+import com.example.ui.CompletedWorkoutReviewScreen
 import com.example.ui.DashboardScreen
 import com.example.ui.ExerciseFormGuideScreen
 import com.example.ui.ForceUpdateScreen
@@ -314,6 +315,7 @@ private fun ScienceLiftAppRoot(
                         onRequestSignOut = {
                             ActiveWorkoutDraftStore.clear(context, "demo_local")
                             NotificationHelper.cancelRestCompleteAlarm(context)
+                            NotificationHelper.cancelOngoingRestNotification(context)
                             isDemoMode = false
                         }
                     )
@@ -338,6 +340,7 @@ private fun ScienceLiftAppRoot(
                             onTryDemoMode = {
                                 ActiveWorkoutDraftStore.clear(context, signedInUser.uid)
                                 NotificationHelper.cancelRestCompleteAlarm(context)
+                                NotificationHelper.cancelOngoingRestNotification(context)
                                 justSignedOut = true
                                 isDemoMode = true
                                 authSessionVersion += 1
@@ -359,6 +362,7 @@ private fun ScienceLiftAppRoot(
                             onSignOut = {
                                 ActiveWorkoutDraftStore.clear(context, signedInUser.uid)
                                 NotificationHelper.cancelRestCompleteAlarm(context)
+                                NotificationHelper.cancelOngoingRestNotification(context)
                                 justSignedOut = true
                                 authSessionVersion += 1
                                 onClearViewModels()
@@ -384,6 +388,7 @@ private fun ScienceLiftAppRoot(
                                     // then transition straight to AuthScreen without blocking on IPC.
                                     ActiveWorkoutDraftStore.clear(context, uid)
                                     NotificationHelper.cancelRestCompleteAlarm(context)
+                                    NotificationHelper.cancelOngoingRestNotification(context)
                                     justSignedOut = true
                                     authSessionVersion += 1
                                     onClearViewModels()
@@ -443,6 +448,8 @@ private fun AuthenticatedScienceLiftApp(
     val initError by trainingVm.initError.collectAsStateWithLifecycle()
     val aiGenerating by trainingVm.aiReviewGenerating.collectAsStateWithLifecycle()
     val aiReviewError by trainingVm.aiReviewError.collectAsStateWithLifecycle()
+    val aiBoostLoading by trainingVm.aiBoostLoading.collectAsStateWithLifecycle()
+    val aiBoostError by trainingVm.aiBoostError.collectAsStateWithLifecycle()
     val coachChatState by trainingVm.coachChatState.collectAsStateWithLifecycle()
     val coachHistory by trainingVm.coachHistory.collectAsStateWithLifecycle()
     val aiUsageQuota by trainingVm.aiUsageQuota.collectAsStateWithLifecycle()
@@ -467,6 +474,7 @@ private fun AuthenticatedScienceLiftApp(
     var selectedTab by remember { mutableStateOf(MainTab.DASHBOARD) }
     var scheduleWeekOffset by remember { mutableIntStateOf(0) }
     var selectedDetailDayKey by remember { mutableStateOf<String?>(null) }
+    var reviewingWorkoutSessionId by remember { mutableStateOf<String?>(null) }
     var showActiveWorkout by remember { mutableStateOf(false) }
     var pendingReplaceWorkoutTarget by remember {
         mutableStateOf<Pair<DayTemplate, com.example.data.WorkoutDateTarget?>?>(null)
@@ -611,6 +619,15 @@ private fun AuthenticatedScienceLiftApp(
                 unitSystem = unitSystem,
                 exerciseLibrary = exercises,
                 isSaving = isSavingWorkout,
+                aiBoostLoading = aiBoostLoading,
+                aiBoostError = aiBoostError,
+                canUseAiBoost = aiUsageQuota.canBoostWorkout,
+                aiBoostRemaining = aiUsageQuota.dailyBoostRemaining,
+                isDemoMode = isDemoMode,
+                onRequestAiBoost = trainingVm::requestAiWorkoutOverload,
+                onResetAiBoost = trainingVm::resetOverloadToStandard,
+                onDismissAiBoostError = trainingVm::clearAiBoostError,
+                onApplySetSuggestion = trainingVm::applySuggestionToSet,
                 onMinimize = { showActiveWorkout = false },
                 onFinish = { checkInNotes ->
                     trainingVm.finishActiveWorkout(
@@ -729,6 +746,60 @@ private fun AuthenticatedScienceLiftApp(
             isDemoMode = isDemoMode,
             onSwitchToGoogleSignIn = onExitDemo
         )
+        return
+    }
+
+    val reviewingSession = reviewingWorkoutSessionId?.let { id ->
+        workouts.firstOrNull { it.id == id }
+    }
+    if (reviewingSession != null) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            CompletedWorkoutReviewScreen(
+                session = reviewingSession,
+                allWorkouts = workouts,
+                unitSystem = unitSystem,
+                isSaving = isSavingWorkout,
+                onBack = { reviewingWorkoutSessionId = null },
+                onSaveChanges = { updatedExercises, updatedNotes, closeAfterSave ->
+                    trainingVm.updateCompletedWorkoutSession(
+                        original = reviewingSession,
+                        updatedExercises = updatedExercises,
+                        updatedNotes = updatedNotes,
+                        onSaved = {
+                            if (closeAfterSave) {
+                                reviewingWorkoutSessionId = null
+                            }
+                        }
+                    )
+                },
+                onShareSession = { session ->
+                    if (profile != null) {
+                        socialVm.shareWorkoutToFeed(
+                            profile = profile,
+                            session = session,
+                            caption = WorkoutCompletionFormatter.buildFriendsShareCaption(session, unitSystem),
+                            visibility = SocialVisibility.FRIENDS
+                        )
+                        reviewingWorkoutSessionId = null
+                        selectedTab = MainTab.FRIENDS
+                    } else {
+                        ExportService.shareTextSummary(
+                            context = context,
+                            title = "ScienceLift Workout Summary",
+                            text = WorkoutCompletionFormatter.buildExternalShareText(session, unitSystem)
+                        )
+                    }
+                },
+                onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp)
+            )
+        }
         return
     }
 
@@ -944,6 +1015,11 @@ private fun AuthenticatedScienceLiftApp(
                                 onLogRestActivity = trainingVm::logRestDayActivity,
                                 onDeleteRestActivity = trainingVm::deleteWorkoutSession,
                                 onOpenAiCoach = { showAiCoach = true },
+                                onReviewCompletedSession = { session ->
+                                    if (session.id.isNotBlank()) {
+                                        reviewingWorkoutSessionId = session.id
+                                    }
+                                },
                                 resumeTick = resumeTick,
                                 weekOffset = scheduleWeekOffset,
                                 onWeekOffsetChange = { scheduleWeekOffset = it }
@@ -967,7 +1043,12 @@ private fun AuthenticatedScienceLiftApp(
                                     }
                                 },
                                 onDeleteSession = trainingVm::deleteWorkoutSession,
-                                onRescheduleSessionDate = trainingVm::rescheduleWorkoutSessionDate
+                                onRescheduleSessionDate = trainingVm::rescheduleWorkoutSessionDate,
+                                onReviewSession = { session ->
+                                    if (session.id.isNotBlank()) {
+                                        reviewingWorkoutSessionId = session.id
+                                    }
+                                }
                             )
 
                             MainTab.FRIENDS -> FriendsSocialScreen(

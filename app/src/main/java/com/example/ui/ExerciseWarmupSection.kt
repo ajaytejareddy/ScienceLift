@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.UnitSystem
 import com.example.ui.theme.LocalScienceLiftColors
@@ -103,7 +104,9 @@ internal fun ExerciseWarmupSection(
                         text = "WARM-UP",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (allWarmupsDone) ext.emerald else warmupAccent
+                        color = if (allWarmupsDone) ext.emerald else warmupAccent,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     if (hasWarmups) {
                         Surface(
@@ -114,6 +117,8 @@ internal fun ExerciseWarmupSection(
                                 text = "${exercise.completedWarmupCount}/${exercise.warmupSets.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (allWarmupsDone) ext.emerald else warmupAccent,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -150,7 +155,9 @@ internal fun ExerciseWarmupSection(
                                 text = "Ramp",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -181,7 +188,9 @@ internal fun ExerciseWarmupSection(
                                 text = "Set",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = warmupAccent
+                                color = warmupAccent,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -220,37 +229,47 @@ internal fun ExerciseWarmupSection(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.width(34.dp),
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             "PREV",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             unitSystem.suffix,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(62.dp),
-                            textAlign = TextAlign.Center
+                            modifier = Modifier.width(60.dp),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             "REPS",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(50.dp),
-                            textAlign = TextAlign.Center
+                            modifier = Modifier.width(48.dp),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             "DONE",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(44.dp),
-                            textAlign = TextAlign.Center
+                            modifier = Modifier.width(48.dp),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Spacer(Modifier.width(26.dp))
                     }
@@ -351,7 +370,10 @@ internal fun ExerciseWarmupSection(
                                                 "${unitSystem.formatWeight(prevW.weightLbs)} × ${prevW.reps}"
                                             } else "—",
                                             style = MonoMetricSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
@@ -371,10 +393,10 @@ internal fun ExerciseWarmupSection(
                                                 repsText.toIntOrNull() ?: wSet.reps
                                             )
                                         },
-                                        modifier = Modifier.width(62.dp)
+                                        modifier = Modifier.width(60.dp)
                                     )
 
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(4.dp))
 
                                     // Reps input
                                     CompactMetricInput(
@@ -391,7 +413,7 @@ internal fun ExerciseWarmupSection(
                                                 r
                                             )
                                         },
-                                        modifier = Modifier.width(50.dp)
+                                        modifier = Modifier.width(48.dp)
                                     )
 
                                     Spacer(Modifier.width(4.dp))
@@ -399,7 +421,7 @@ internal fun ExerciseWarmupSection(
                                     // One-tap warm-up check circle (no effort popup needed for light warm-up sets)
                                     Box(
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable { onToggleWarmupComplete(wIdx) }
                                             .testTag("warmup_check_${exercise.exerciseId}_${wSet.setNumber}"),

@@ -611,6 +611,49 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateCompletedWorkoutExercises(
+        workoutId: String,
+        exercises: List<LoggedExercise>,
+        totalVolumeLbs: Double,
+        prCount: Int,
+        notes: String?,
+        newTotalVolumeLbs: Double
+    ): Result<Unit> {
+        var path = "users/unknown/workouts/$workoutId"
+        return try {
+            val uid = requireUserId()
+            require(workoutId.isNotBlank()) { "Workout ID required to update completed workout" }
+            path = "users/$uid/workouts/$workoutId"
+            val safeNotes = notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000)
+            val workoutUpdates = mapOf<String, Any?>(
+                "exercises" to exercises.take(30).map { loggedExerciseToMap(it) },
+                "totalVolumeLbs" to totalVolumeLbs.coerceIn(0.0, 10_000_000.0),
+                "prCount" to prCount.coerceIn(0, 100),
+                "notes" to safeNotes,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val batch = db.batch()
+            batch.update(
+                db.collection("users").document(uid).collection("workouts").document(workoutId),
+                workoutUpdates
+            )
+            batch.update(
+                db.collection("publicProfiles").document(uid),
+                mapOf(
+                    "totalVolumeLbs" to newTotalVolumeLbs.coerceIn(0.0, 1_000_000_000.0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteWorkoutSession(
         workoutId: String,
         newTotalWorkouts: Int,

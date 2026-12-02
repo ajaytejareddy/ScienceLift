@@ -4,6 +4,20 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.5.0] - Progressive Overload Guidance, Completed Workout Review, Smart Duration & Release Hardening
+
+### Added
+- **Hybrid Progressive Overload Guidance & Animated Chevrons:** Active workouts now display smooth, continuously gliding upward/downward chevron waves beside weight and reps inputs alongside exercise target hints (`+5 lbs → 6+ reps`), powered by double-progression rules that automatically adapt to your **WHOOP / Pixel Watch** recovery zone (`Green`, `Yellow`, `Red`). Tap any animated arrow or hint chip to inspect the exact rationale and apply the target in one tap, or tap **AI Adjust** on demand for a Gemini-powered week-over-week progression tune.
+- **Direct Completed Workout Review & Inline Editing:** Tap any completed workout card on **This Week's Schedule** (showing completion date, exercise count, duration, and a `Review` link) or tap **Review** in **Progress → Workout History** to jump straight into your expanded logged sets, previous-session comparison, effort circles, warm-ups, and notes—with inline editing and **Save** back to your account.
+- **30-Minute Automatic Idle-Gap Exclusion:** Unworked gaps of 30 minutes or longer are now automatically excluded from your live workout timer, saved session duration, background draft restores, and Health Connect exercise sync—so logging a forgotten final exercise hours later won't inflate your workout duration.
+- **Interactive Live Rest Timer Notification:** Rest countdowns now show a live lock-screen/shade countdown with **`-15s`**, **`Stop`**, and **`+15s`** actions synced in real time with the in-app rest bar—without background foreground-service overhead.
+- **Next-Set Target Preview & `+30s` Snooze:** Rest notifications now preview your exact upcoming set and progression target (e.g., `Set 2 of 3 • Aim for 115 lbs × 6 (+5 lbs)` or `Up Next: Barbell Deadlift`) and include a one-tap **`+30s`** snooze action right on the **Rest Complete** alert.
+
+### Hardened & Improved
+- **Automatic Keyboard Dismissal on Set Completion:** Tapping any warm-up or working-set checkbox, effort option, or the keyboard Done key now cleanly dismisses the numeric keypad without needing to tap back.
+- **Release Security Hardening:** Enabled R8 bytecode obfuscation, resource shrinking, and release debug-log stripping; locked down transport to HTTPS-only trusting system CAs; excluded local data from cloud/device backups; encrypted local in-progress workout drafts at rest with Android Keystore AES-256-GCM; redacted user PII from release error logs; and isolated debug App Check strictly to debug builds while adding Play Integrity App Check support for Google Play releases.
+- **Pixel 9 Pro Baseline Layout Polish:** Verified single-line headers, `48dp` touch targets, and non-wrapping tables, chips, and stat tiles across Pixel 9 Pro (`411dp`) and larger screens. Fixed short rest timer adjustments (`<10s`) so `-15s` and background draft restores always preserve exact remaining seconds.
+
 ## [1.4.6] - Clean Historical Logs, Inverted Row & Responsive Layout Polish
 
 ### Improved & Fixed

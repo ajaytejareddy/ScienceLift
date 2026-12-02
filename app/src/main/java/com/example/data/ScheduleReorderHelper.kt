@@ -279,7 +279,8 @@ enum class ScheduleDayStatus {
 
 data class ResolvedScheduleDayStatus(
     val status: ScheduleDayStatus,
-    val extraCount: Int = 0
+    val extraCount: Int = 0,
+    val completedSession: WorkoutSession? = null
 )
 
 /**
@@ -361,7 +362,12 @@ object ScheduleDayStatusResolver {
                 val loggedRest = nonStrengthForDay.isNotEmpty()
                 val status = if (loggedRest) ScheduleDayStatus.COMPLETED else ScheduleDayStatus.REST
                 val extra = (nonStrengthForDay.size - if (loggedRest) 1 else 0).coerceAtLeast(0)
-                day.dayKey to ResolvedScheduleDayStatus(status = status, extraCount = extra)
+                val primaryRest = nonStrengthForDay.maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+                day.dayKey to ResolvedScheduleDayStatus(
+                    status = status,
+                    extraCount = extra,
+                    completedSession = primaryRest
+                )
             } else {
                 val strengthForDay = matchedStrengthByDay[day.dayKey].orEmpty()
                 val completed = strengthForDay.isNotEmpty()
@@ -372,7 +378,12 @@ object ScheduleDayStatusResolver {
                 }
                 val totalOnDay = strengthForDay.size + nonStrengthForDay.size
                 val extra = (totalOnDay - if (completed) 1 else 0).coerceAtLeast(0)
-                day.dayKey to ResolvedScheduleDayStatus(status = status, extraCount = extra)
+                val primaryStrength = strengthForDay.maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+                day.dayKey to ResolvedScheduleDayStatus(
+                    status = status,
+                    extraCount = extra,
+                    completedSession = primaryStrength
+                )
             }
         }
     }

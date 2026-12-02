@@ -83,8 +83,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -127,6 +130,7 @@ fun WorkoutScheduleScreen(
     onLogRestActivity: (String, String, ActivityType, Int, String, String, Long, String?) -> Unit,
     onDeleteRestActivity: (String) -> Unit = {},
     onOpenAiCoach: () -> Unit,
+    onReviewCompletedSession: ((WorkoutSession) -> Unit)? = null,
     resumeTick: Int = 0,
     todayKeyOverride: String? = null,
     weekOffset: Int? = null,
@@ -589,6 +593,7 @@ fun WorkoutScheduleScreen(
                         val resolved = dayStatusMap[day.dayKey]
                         val dayStatus = resolved?.status ?: if (day.restDay) ScheduleDayStatus.REST else ScheduleDayStatus.UPCOMING
                         val extraCount = resolved?.extraCount ?: 0
+                        val completedSession = resolved?.completedSession
                         val isToday = activeWeekOffset == 0 && day.dayKey == today
                         val isBeingDragged = draggedIndex == index
                         val backdateLabel = remember(activeWeekOffset, day.dayKey, resumeTick) {
@@ -601,6 +606,7 @@ fun WorkoutScheduleScreen(
                             todayDateLabel = todayFormatted,
                             dayStatus = dayStatus,
                             extraCount = extraCount,
+                            completedSession = completedSession,
                             backdateLabel = backdateLabel,
                             isDragging = isBeingDragged,
                             dragTranslationY = if (isBeingDragged) dragOffsetY else 0f,
@@ -614,11 +620,21 @@ fun WorkoutScheduleScreen(
                                 if (draggedIndex == null) {
                                     if (day.restDay) {
                                         restActivityDayKey = day.dayKey
+                                    } else if (
+                                        dayStatus == ScheduleDayStatus.COMPLETED &&
+                                        completedSession != null &&
+                                        onReviewCompletedSession != null
+                                    ) {
+                                        onReviewCompletedSession(completedSession)
                                     } else {
                                         onSelectDay(day)
                                     }
                                 }
                             },
+                            onOpenTemplate = { onSelectDay(day) },
+                            onReviewSession = if (completedSession != null && onReviewCompletedSession != null) {
+                                { onReviewCompletedSession(completedSession) }
+                            } else null,
                             onStartDirect = { onStartDayWorkout(day) },
                             onAddRestActivity = { restActivityDayKey = day.dayKey },
                             onRequestSwapDay = { swapSourceDayKey = day.dayKey }
@@ -721,11 +737,14 @@ private fun ScheduleDayRow(
     todayDateLabel: String,
     dayStatus: ScheduleDayStatus,
     extraCount: Int,
+    completedSession: WorkoutSession? = null,
     backdateLabel: String? = null,
     isDragging: Boolean = false,
     dragTranslationY: Float = 0f,
     modifier: Modifier = Modifier,
     onClickDay: () -> Unit,
+    onOpenTemplate: () -> Unit = onClickDay,
+    onReviewSession: (() -> Unit)? = null,
     onStartDirect: () -> Unit,
     onAddRestActivity: () -> Unit,
     onRequestSwapDay: () -> Unit
@@ -961,9 +980,12 @@ private fun ScheduleDayRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "TODAY, $todayDateLabel",
+                                    text = if (isCompleted) "TODAY, $todayDateLabel • COMPLETE" else "TODAY, $todayDateLabel",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isCompleted) ext.emerald else MaterialTheme.colorScheme.primary
+                                    color = if (isCompleted) ext.emerald else MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (isCompleted) {
                                     Icon(
@@ -977,15 +999,23 @@ private fun ScheduleDayRow(
                                 }
                             }
                         } else if (isCompleted) {
+                            val completedDatePrefix = remember(completedSession?.createdAt) {
+                                completedSession?.createdAt?.toDate()?.let { date ->
+                                    SimpleDateFormat("MMM d", Locale.US).format(date).uppercase(Locale.US)
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.testTag("day_status_complete_${day.dayKey.lowercase()}")
                             ) {
                                 Text(
-                                    text = "Complete",
+                                    text = if (completedDatePrefix != null) "$completedDatePrefix • COMPLETE" else "Complete",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ext.emerald
+                                    color = ext.emerald,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
@@ -1025,11 +1055,42 @@ private fun ScheduleDayRow(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (!day.restDay) {
-                            Text(
-                                text = "${day.exercises.size} exercises",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (isCompleted && completedSession != null && onReviewSession != null) {
+                                val exCount = completedSession.exercises.size.takeIf { it > 0 } ?: day.exercises.size
+                                val mins = (completedSession.durationSeconds / 60).takeIf { completedSession.durationSeconds > 0 }?.coerceAtLeast(1)
+                                val metaPrefix = buildString {
+                                    append("$exCount exercises")
+                                    if (mins != null) append(", $mins min")
+                                    append(" • ")
+                                }
+                                val primaryColor = MaterialTheme.colorScheme.primary
+                                Text(
+                                    text = buildAnnotatedString {
+                                        append(metaPrefix)
+                                        withStyle(
+                                            SpanStyle(
+                                                color = primaryColor,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        ) {
+                                            append("Review")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("review_completed_day_${day.dayKey.lowercase()}")
+                                )
+                            } else {
+                                Text(
+                                    text = "${day.exercises.size} exercises",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -1064,15 +1125,32 @@ private fun ScheduleDayRow(
                             onDismissRequest = { menuExpanded = false }
                         ) {
                             if (!day.restDay) {
+                                if (isCompleted && onReviewSession != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Review Logged Workout") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onReviewSession()
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
-                                    text = { Text("Preview & Edit Exercises") },
+                                    text = { Text(if (isCompleted) "Edit Program Template" else "Preview & Edit Exercises") },
                                     onClick = {
                                         menuExpanded = false
-                                        onClickDay()
+                                        onOpenTemplate()
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(if (backdateLabel != null) "Log Workout for $backdateLabel" else "Start Workout Now") },
+                                    text = {
+                                        Text(
+                                            when {
+                                                backdateLabel != null -> "Log Workout for $backdateLabel"
+                                                isCompleted -> "Log Workout Again"
+                                                else -> "Start Workout Now"
+                                            }
+                                        )
+                                    },
                                     onClick = {
                                         menuExpanded = false
                                         onStartDirect()

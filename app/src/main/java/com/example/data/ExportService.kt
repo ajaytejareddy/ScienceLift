@@ -163,9 +163,19 @@ object ExportService {
         } ?: error("Unable to open destination file.")
     }
 
+    internal fun sanitizeExportFileName(rawFileName: String): String {
+        val base = rawFileName.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('.')
+        return base.ifBlank { "sciencelift_export.txt" }.take(80)
+    }
+
     fun prepareShareIntent(context: Context, fileName: String, mimeType: String, content: String): Result<Intent> = runCatching {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, fileName)
+        val safeName = sanitizeExportFileName(fileName)
+        val file = File(dir, safeName)
+        val canonicalDir = dir.canonicalPath + File.separator
+        require(file.canonicalPath.startsWith(canonicalDir)) { "Invalid export file path." }
         file.writeText(content, Charsets.UTF_8)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {

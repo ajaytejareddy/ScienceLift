@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.ActivityType
+import com.example.data.AiExerciseOverloadDirective
 import com.example.data.AnalyticsTimeframe
 import com.example.data.AppAccessAndUpdatePolicy
 import com.example.data.ClientAppConfig
@@ -15,10 +16,15 @@ import com.example.data.LoggedExercise
 import com.example.data.LoggedSet
 import com.example.data.ORDERED_DAYS
 import com.example.data.PreferencesRepository
+import com.example.data.ProgressionDirection
+import com.example.data.ProgressionSource
+import com.example.data.ProgressiveOverloadEngine
+import com.example.data.RecoveryZone
 import com.example.data.ScheduleDayStatus
 import com.example.data.ScheduleDayStatusResolver
 import com.example.data.ScheduleReorderHelper
 import com.example.data.SessionMood
+import com.example.data.SetProgressionSuggestion
 import com.example.data.StarterCatalog
 import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
@@ -1021,6 +1027,285 @@ class CoreLogicUnitTest {
         // Round-trip back to UTC midnight for pre-selecting the DatePicker
         val roundTrippedUtc = ScheduleReorderHelper.localMillisToUtcDatePickerMillis(localNoon, pst)
         assertEquals(nov17UtcMidnight, roundTrippedUtc)
+    }
+
+    @Test
+    fun `progressive overload engine computes mid-range rep push and top-of-range weight jump with rep reset`() {
+        // Set 1: 110 x 8 (Ideal) in 6-10 range -> push reps (+2 with GREEN recovery)
+        val greenSquat = ProgressiveOverloadEngine.buildStaticExercisePlan(
+            previousSets = listOf(
+                LoggedSet(1, 110.0, 8, EffortLevel.MODERATE.name, completed = true),
+                LoggedSet(2, 110.0, 7, EffortLevel.HARD.name, completed = true),
+                LoggedSet(3, 100.0, 10, EffortLevel.MODERATE.name, completed = true)
+            ),
+            targetSetsCount = 3,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            primaryMuscle = "Quadriceps",
+            recoveryZone = RecoveryZone.GREEN,
+            recoveryScore = 84,
+            unitSystem = UnitSystem.LBS
+        )
+
+        assertEquals(3, greenSquat.setSuggestions.size)
+        val s1 = greenSquat.setSuggestions[0]
+        assertEquals(ProgressionDirection.NONE, s1.weightDirection)
+        assertEquals(ProgressionDirection.INCREASE_STRONG, s1.repsDirection)
+        assertEquals(110.0, s1.suggestedWeightLbs, 0.01)
+        assertEquals(10, s1.suggestedReps)
+
+        val s2 = greenSquat.setSuggestions[1]
+        assertEquals(ProgressionDirection.NONE, s2.weightDirection)
+        assertEquals(ProgressionDirection.INCREASE_MILD, s2.repsDirection)
+        assertEquals(8, s2.suggestedReps)
+
+        // Set 3 hit top of range (100 x 10 in 6-10) -> weight UP (+5 lbs), reps DOWN (reset to 6)
+        val s3 = greenSquat.setSuggestions[2]
+        assertEquals(ProgressionDirection.INCREASE_STRONG, s3.weightDirection)
+        assertEquals(ProgressionDirection.DECREASE, s3.repsDirection)
+        assertEquals(105.0, s3.suggestedWeightLbs, 0.01)
+        assertEquals(6, s3.suggestedReps)
+        assertTrue(greenSquat.summaryHint.contains("+5 lbs"))
+    }
+
+    @Test
+    fun `progressive overload engine protects athlete during RED recovery and handles baseline sessions`() {
+        // RED recovery: never increases weight; trims -10% after FAILURE, holds after Ideal
+        val redPlan = ProgressiveOverloadEngine.buildStaticExercisePlan(
+            previousSets = listOf(
+                LoggedSet(1, 200.0, 10, EffortLevel.FAILURE.name, completed = true),
+                LoggedSet(2, 200.0, 10, EffortLevel.MODERATE.name, completed = true)
+            ),
+            targetSetsCount = 2,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            primaryMuscle = "Quadriceps",
+            recoveryZone = RecoveryZone.RED,
+            recoveryScore = 24,
+            unitSystem = UnitSystem.LBS
+        )
+
+        val redSet1 = redPlan.setSuggestions[0]
+        assertEquals(ProgressionDirection.DECREASE, redSet1.weightDirection)
+        assertEquals(180.0, redSet1.suggestedWeightLbs, 0.01)
+
+        val redSet2 = redPlan.setSuggestions[1]
+        assertEquals(ProgressionDirection.HOLD, redSet2.weightDirection)
+        assertEquals(ProgressionDirection.HOLD, redSet2.repsDirection)
+        assertEquals(200.0, redSet2.suggestedWeightLbs, 0.01)
+
+        // Baseline session with zero history emits no directional arrows
+        val baseline = ProgressiveOverloadEngine.buildStaticExercisePlan(
+            previousSets = emptyList(),
+            targetSetsCount = 3,
+            minReps = 8,
+            maxReps = 12,
+            equipment = "Dumbbell",
+            primaryMuscle = "Chest",
+            recoveryZone = RecoveryZone.UNAVAILABLE,
+            recoveryScore = null,
+            unitSystem = UnitSystem.LBS
+        )
+        assertTrue(baseline.summaryHint.contains("Baseline"))
+        assertTrue(baseline.setSuggestions.all { !it.hasGuidance })
+    }
+
+    @Test
+    fun `progressive overload engine clamps extreme AI directives within safe load and rep bounds`() {
+        val extremeDirective = AiExerciseOverloadDirective(
+            exerciseName = "Barbell Back Squat",
+            weightDirection = ProgressionDirection.INCREASE_STRONG,
+            repsDirection = ProgressionDirection.INCREASE_STRONG,
+            weightDeltaDisplay = 500.0, // Absurd hallucinated jump
+            repsDelta = 25,
+            summaryHint = "+500 lbs",
+            rationale = "Test clamp"
+        )
+        val clamped = ProgressiveOverloadEngine.applyAiDirectiveToExercise(
+            directive = extremeDirective,
+            previousSets = listOf(LoggedSet(1, 200.0, 8, EffortLevel.MODERATE.name, completed = true)),
+            targetSetsCount = 1,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            unitSystem = UnitSystem.LBS
+        )
+        val s1 = clamped.setSuggestions.first()
+        // Max +15% of 200 lbs = 230 lbs
+        assertTrue("Weight must be clamped to <= 230 lbs, got ${s1.suggestedWeightLbs}", s1.suggestedWeightLbs <= 230.01)
+        assertTrue("Reps delta must be clamped to <= +3, got ${s1.suggestedReps}", s1.suggestedReps <= 11)
+        assertEquals(ProgressionSource.AI_BOOST, s1.source)
+        assertEquals(ProgressionSource.AI_BOOST, clamped.source)
+    }
+
+    @Test
+    fun `next-set notification preview formats working targets, warm-up transitions, next exercise, and workout finish`() {
+        val squatSuggestion = SetProgressionSuggestion(
+            setNumber = 2,
+            weightDirection = ProgressionDirection.INCREASE_STRONG,
+            repsDirection = ProgressionDirection.DECREASE,
+            suggestedWeightLbs = 115.0,
+            suggestedReps = 6,
+            deltaLabel = "+5 lbs",
+            reason = "Hit top of rep range"
+        )
+        val squatDraft = com.example.viewmodel.LoggedExerciseDraft(
+            exerciseId = "ex_squat",
+            name = "Barbell Back Squat",
+            primaryMuscle = "Quadriceps",
+            thumbnailKey = "lower",
+            restSeconds = 120,
+            targetRepRange = "6-10 reps",
+            targetMinReps = 6,
+            targetMaxReps = 10,
+            warmupSets = listOf(
+                LoggedSet(1, 45.0, 8, completed = true),
+                LoggedSet(2, 75.0, 5, completed = false)
+            ),
+            sets = listOf(
+                LoggedSet(1, 110.0, 10, completed = true),
+                LoggedSet(2, 0.0, 0, completed = false),
+                LoggedSet(3, 0.0, 0, completed = false)
+            ),
+            setSuggestions = listOf(
+                SetProgressionSuggestion(setNumber = 1),
+                squatSuggestion,
+                SetProgressionSuggestion(setNumber = 3)
+            )
+        )
+        val deadliftDraft = com.example.viewmodel.LoggedExerciseDraft(
+            exerciseId = "ex_deadlift",
+            name = "Barbell Deadlift",
+            primaryMuscle = "Hamstrings",
+            thumbnailKey = "lower",
+            restSeconds = 150,
+            overloadSummaryHint = "+5 lbs → 6+ reps",
+            sets = listOf(LoggedSet(1, 0.0, 0, completed = false))
+        )
+        val draft = com.example.viewmodel.ActiveWorkoutDraft(
+            programId = "p1",
+            dayKey = "TUE",
+            title = "Lower 1",
+            focusSubtitle = "Quad Focus",
+            exercises = listOf(squatDraft, deadliftDraft)
+        )
+
+        // 1. Working set preview with progressive overload target
+        val workingPreview = ProgressiveOverloadEngine.buildNextSetNotificationPreview(
+            draft = draft,
+            exerciseName = "Barbell Back Squat",
+            unitSystem = UnitSystem.LBS
+        )
+        assertEquals("Set 2 of 3 • Aim for 115 lbs × 6 (+5 lbs)", workingPreview)
+
+        // 2. Warm-up set preview points to next uncompleted warm-up set
+        val warmupPreview = ProgressiveOverloadEngine.buildNextSetNotificationPreview(
+            draft = draft,
+            exerciseName = "Barbell Back Squat (Warm-up)",
+            unitSystem = UnitSystem.LBS
+        )
+        assertEquals("Warm-up W2 of 2 • 75 lbs × 5", warmupPreview)
+
+        // 3. Exercise complete transitions to Up Next exercise with its overload hint
+        val squatDone = squatDraft.copy(sets = squatDraft.sets.map { it.copy(completed = true) })
+        val upNextPreview = ProgressiveOverloadEngine.buildNextSetNotificationPreview(
+            draft = draft.copy(exercises = listOf(squatDone, deadliftDraft)),
+            exerciseName = "Barbell Back Squat",
+            unitSystem = UnitSystem.LBS
+        )
+        assertEquals("Up Next: Barbell Deadlift • +5 lbs → 6+ reps", upNextPreview)
+
+        // 4. All exercises complete -> finish workout cue
+        val allDoneDraft = draft.copy(
+            exercises = listOf(
+                squatDone,
+                deadliftDraft.copy(sets = deadliftDraft.sets.map { it.copy(completed = true) })
+            )
+        )
+        val finishPreview = ProgressiveOverloadEngine.buildNextSetNotificationPreview(
+            draft = allDoneDraft,
+            exerciseName = "Barbell Deadlift",
+            unitSystem = UnitSystem.LBS
+        )
+        assertTrue(finishPreview.contains("Final set done"))
+    }
+
+    @Test
+    fun `workout idle duration tracker automatically excludes 30 plus minute unworked gaps`() {
+        val minMs = 60_000L
+        val start = 1_700_000_000_000L
+
+        // 1. Normal workout pace (< 30 min between sets) preserves 100% of elapsed time
+        val afterEx1 = com.example.data.WorkoutIdleDurationTracker.recordActivity(
+            startedAtMillis = start,
+            previousLastActivityMillis = start,
+            previousAccumulatedIdleSeconds = 0,
+            nowMillis = start + 15 * minMs
+        )
+        assertEquals(0, afterEx1.accumulatedIdleSeconds)
+        assertEquals(15 * 60, afterEx1.activeElapsedSeconds)
+
+        // Exact boundary: 29m59s gap is still counted as active workout time
+        val at29m59s = com.example.data.WorkoutIdleDurationTracker.recordActivity(
+            startedAtMillis = start,
+            previousLastActivityMillis = afterEx1.lastActivityAtMillis,
+            previousAccumulatedIdleSeconds = afterEx1.accumulatedIdleSeconds,
+            nowMillis = afterEx1.lastActivityAtMillis + (30 * minMs - 1_000L)
+        )
+        assertEquals(0, at29m59s.accumulatedIdleSeconds)
+        assertEquals(44 * 60 + 59, at29m59s.activeElapsedSeconds)
+
+        // 2. Real-world bug scenario: user finishes exercise 4 at 45 min, forgets to log exercise 5,
+        //    and returns 3 hours (180 min) later to log the final exercise and hit Finish 2 min later
+        val ex4DoneAt = start + 45 * minMs
+        val threeHoursLater = ex4DoneAt + 180 * minMs
+        // Before touching anything after 3h, live display clock must already exclude the trailing 3h idle gap
+        val frozenClockSec = com.example.data.WorkoutIdleDurationTracker.computeActiveElapsedSeconds(
+            startedAtMillis = start,
+            lastActivityAtMillis = ex4DoneAt,
+            accumulatedIdleSeconds = 0,
+            nowMillis = threeHoursLater
+        )
+        assertEquals(45 * 60, frozenClockSec)
+
+        // User logs the forgotten final exercise at +3h
+        val loggedFinalEx = com.example.data.WorkoutIdleDurationTracker.recordActivity(
+            startedAtMillis = start,
+            previousLastActivityMillis = ex4DoneAt,
+            previousAccumulatedIdleSeconds = 0,
+            nowMillis = threeHoursLater
+        )
+        assertEquals(180 * 60, loggedFinalEx.accumulatedIdleSeconds)
+        assertEquals(45 * 60, loggedFinalEx.activeElapsedSeconds)
+
+        // User finishes logging the last sets 2 minutes later -> total saved duration is 47 min (not 227 min!)
+        val finishSec = com.example.data.WorkoutIdleDurationTracker.computeActiveElapsedSeconds(
+            startedAtMillis = start,
+            lastActivityAtMillis = loggedFinalEx.lastActivityAtMillis,
+            accumulatedIdleSeconds = loggedFinalEx.accumulatedIdleSeconds,
+            nowMillis = threeHoursLater + 2 * minMs
+        )
+        assertEquals(47 * 60, finishSec)
+
+        // 3. Multiple idle gaps accumulate accurately (exact 30 min gap + another 45 min trailing gap)
+        val afterExact30m = com.example.data.WorkoutIdleDurationTracker.recordActivity(
+            startedAtMillis = start,
+            previousLastActivityMillis = start + 20 * minMs,
+            previousAccumulatedIdleSeconds = 0,
+            nowMillis = start + 50 * minMs
+        )
+        assertEquals(30 * 60, afterExact30m.accumulatedIdleSeconds)
+        assertEquals(20 * 60, afterExact30m.activeElapsedSeconds)
+
+        val afterSecondGap = com.example.data.WorkoutIdleDurationTracker.computeActiveElapsedSeconds(
+            startedAtMillis = start,
+            lastActivityAtMillis = afterExact30m.lastActivityAtMillis,
+            accumulatedIdleSeconds = afterExact30m.accumulatedIdleSeconds,
+            nowMillis = afterExact30m.lastActivityAtMillis + 45 * minMs
+        )
+        assertEquals(20 * 60, afterSecondGap)
     }
 }
 

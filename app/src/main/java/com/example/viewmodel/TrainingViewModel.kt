@@ -28,6 +28,10 @@ import com.example.data.LoggedExercise
 import com.example.data.LoggedSet
 import com.example.data.NotificationHelper
 import com.example.data.PreferencesRepository
+import com.example.data.ProgressionSource
+import com.example.data.ProgressiveOverloadEngine
+import com.example.data.RecoveryZone
+import com.example.data.RestTimerNotificationCommand
 import com.example.data.ScienceLiftRepository
 import com.example.data.StarterCatalog
 import com.example.data.TargetMuscleShare
@@ -205,6 +209,12 @@ class TrainingViewModel(
     private val _aiReviewError = MutableStateFlow<String?>(null)
     val aiReviewError: StateFlow<String?> = _aiReviewError.asStateFlow()
 
+    private val _aiBoostLoading = MutableStateFlow(false)
+    val aiBoostLoading: StateFlow<Boolean> = _aiBoostLoading.asStateFlow()
+
+    private val _aiBoostError = MutableStateFlow<String?>(null)
+    val aiBoostError: StateFlow<String?> = _aiBoostError.asStateFlow()
+
     private val _coachChatState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
     val coachChatState: StateFlow<AiStreamState> = _coachChatState.asStateFlow()
 
@@ -217,18 +227,22 @@ class TrainingViewModel(
         aiReviewsState,
         workoutsState,
         prefs.dailyAiChatUsage,
+        prefs.dailyAiBoostUsage,
         aiQuotaDayTick
-    ) { reviewsRes, workoutsRes, chatUsage, _ ->
+    ) { reviewsRes, workoutsRes, chatUsage, boostUsage, _ ->
         val reviews = (reviewsRes as? UiState.Success)?.data.orEmpty()
         val sessions = (workoutsRes as? UiState.Success)?.data.orEmpty()
         val uid = currentDraftOwnerUid()
         val today = todayIsoDateKey()
         val dailyUsed = if (chatUsage.uid == uid && chatUsage.dayKey == today) chatUsage.count else 0
+        val dailyBoostUsed = if (boostUsage.uid == uid && boostUsage.dayKey == today) boostUsage.count else 0
         AiUsageQuota(
             weeklyReviewsUsed = countRecentReviews(reviews),
             weeklyReviewLimit = WEEKLY_AI_REVIEW_LIMIT,
             dailyChatUsed = dailyUsed,
             dailyChatLimit = DAILY_AI_CHAT_LIMIT,
+            dailyBoostUsed = dailyBoostUsed,
+            dailyBoostLimit = DAILY_AI_BOOST_LIMIT,
             workoutsLoggedCount = sessions.size,
             requiresSignIn = isDemoMode
         )
@@ -238,6 +252,7 @@ class TrainingViewModel(
         AiUsageQuota(
             weeklyReviewLimit = WEEKLY_AI_REVIEW_LIMIT,
             dailyChatLimit = DAILY_AI_CHAT_LIMIT,
+            dailyBoostLimit = DAILY_AI_BOOST_LIMIT,
             requiresSignIn = isDemoMode
         )
     )
@@ -274,10 +289,28 @@ class TrainingViewModel(
         }
     }
 
-    private fun updateActiveDraft(persist: Boolean = true, transform: (ActiveWorkoutDraft?) -> ActiveWorkoutDraft?) {
+    private fun updateActiveDraft(
+        persist: Boolean = true,
+        markActivity: Boolean = false,
+        transform: (ActiveWorkoutDraft?) -> ActiveWorkoutDraft?
+    ) {
         var updated: ActiveWorkoutDraft? = null
         _activeDraft.update { current ->
-            updated = transform(current)
+            val transformed = transform(current)
+            updated = if (transformed != null && markActivity && !transformed.isBackdated) {
+                val activity = com.example.data.WorkoutIdleDurationTracker.recordActivity(
+                    startedAtMillis = transformed.startedAtMillis,
+                    previousLastActivityMillis = transformed.lastActivityAtMillis,
+                    previousAccumulatedIdleSeconds = transformed.accumulatedIdleSeconds
+                )
+                transformed.copy(
+                    lastActivityAtMillis = activity.lastActivityAtMillis,
+                    accumulatedIdleSeconds = activity.accumulatedIdleSeconds,
+                    elapsedSeconds = activity.activeElapsedSeconds
+                )
+            } else {
+                transformed
+            }
             updated
         }
         if (persist) {
@@ -297,19 +330,127 @@ class TrainingViewModel(
         }
         restoreSavedActiveDraft()
         refreshHealthConnect(showFeedback = false)
+        observeRestTimerNotificationCommands()
+    }
+
+    private fun observeRestTimerNotificationCommands() {
+        viewModelScope.launch {
+            NotificationHelper.restTimerCommands.collect { cmd ->
+                when (cmd) {
+                    is RestTimerNotificationCommand.Stop -> {
+                        restTimerJob?.cancel()
+                        activeRestSessionId = ""
+                        updateActiveDraft {
+                            it?.copy(
+                                restTimerRemainingSec = 0,
+                                restTimerTotalSec = 0,
+                                restTimerEndWallClockMs = 0L
+                            )
+                        }
+                    }
+                    is RestTimerNotificationCommand.Adjusted -> {
+                        syncRestTimerFromNotification(
+                            remainingSeconds = cmd.remainingSeconds,
+                            totalSeconds = cmd.totalSeconds,
+                            endWallClockMs = cmd.endWallClockMs,
+                            exerciseName = cmd.exerciseName,
+                            sessionId = cmd.timerSessionId,
+                            nextSetPreview = cmd.nextSetPreview
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncRestTimerFromNotification(
+        remainingSeconds: Int,
+        totalSeconds: Int,
+        endWallClockMs: Long,
+        exerciseName: String,
+        sessionId: String,
+        nextSetPreview: String = ""
+    ) {
+        restTimerJob?.cancel()
+        val safeRem = remainingSeconds.coerceIn(1, 600)
+        val safeTotal = totalSeconds.coerceAtLeast(safeRem)
+        val targetElapsedMs = SystemClock.elapsedRealtime() + safeRem * 1000L
+        activeRestSessionId = sessionId
+
+        updateActiveDraft {
+            it?.copy(
+                restTimerRemainingSec = safeRem,
+                restTimerTotalSec = safeTotal,
+                restTimerExerciseName = exerciseName.ifBlank { it.restTimerExerciseName },
+                restTimerEndWallClockMs = endWallClockMs
+            )
+        }
+
+        restTimerJob = viewModelScope.launch {
+            while (true) {
+                val remainingMs = targetElapsedMs - SystemClock.elapsedRealtime()
+                val remSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+                _activeDraft.update { current ->
+                    current?.copy(
+                        restTimerRemainingSec = remSec,
+                        restTimerEndWallClockMs = if (remSec > 0) endWallClockMs else 0L
+                    )
+                }
+                if (remSec <= 0) {
+                    persistDraftSnapshot(_activeDraft.value)
+                    if (restTimerAlertEnabled.value) {
+                        val livePreview = nextSetPreview.ifBlank {
+                            ProgressiveOverloadEngine.buildNextSetNotificationPreview(
+                                draft = _activeDraft.value,
+                                exerciseName = exerciseName,
+                                unitSystem = currentUnitSystem()
+                            )
+                        }
+                        NotificationHelper.notifyRestComplete(
+                            context = getApplication(),
+                            exerciseName = exerciseName,
+                            vibrate = hapticCueEnabled.value,
+                            timerSessionId = sessionId,
+                            nextSetPreview = livePreview
+                        )
+                    } else {
+                        NotificationHelper.cancelOngoingRestNotification(getApplication())
+                    }
+                    break
+                }
+                delay(250L)
+            }
+        }
     }
 
     private fun restoreSavedActiveDraft() {
         val uid = currentDraftOwnerUid()
         if (uid.isBlank()) return
         val restored = ActiveWorkoutDraftStore.restore(getApplication(), uid) ?: return
-        _activeDraft.value = restored
-        if (!restored.isBackdated) {
+        val activeRest = NotificationHelper.readActiveRestSnapshot(getApplication())
+        val syncedRestored = if (!restored.isBackdated && activeRest != null) {
+            val remSec = ((activeRest.endWallClockMs - System.currentTimeMillis() + 999L) / 1000L)
+                .toInt()
+                .coerceAtLeast(1)
+            restored.copy(
+                restTimerRemainingSec = remSec,
+                restTimerTotalSec = maxOf(activeRest.totalSeconds, remSec),
+                restTimerExerciseName = activeRest.exerciseName.ifBlank { restored.restTimerExerciseName },
+                restTimerEndWallClockMs = activeRest.endWallClockMs
+            )
+        } else if (!restored.isBackdated && restored.restTimerRemainingSec > 0 && activeRest == null) {
+            // Timer was stopped or expired via notification while app was killed
+            restored.copy(restTimerRemainingSec = 0, restTimerTotalSec = 0, restTimerEndWallClockMs = 0L)
+        } else {
+            restored
+        }
+        _activeDraft.value = syncedRestored
+        if (!syncedRestored.isBackdated) {
             startElapsedClock()
-            if (restored.restTimerRemainingSec > 0 && restored.restTimerEndWallClockMs > System.currentTimeMillis()) {
+            if (syncedRestored.restTimerRemainingSec > 0 && syncedRestored.restTimerEndWallClockMs > System.currentTimeMillis()) {
                 startRestTimer(
-                    seconds = restored.restTimerRemainingSec,
-                    exerciseName = restored.restTimerExerciseName,
+                    seconds = syncedRestored.restTimerRemainingSec,
+                    exerciseName = syncedRestored.restTimerExerciseName,
                     scheduleAlarm = true
                 )
             }
@@ -409,6 +550,7 @@ class TrainingViewModel(
                     lastSyncedAtMillis = System.currentTimeMillis(),
                     metrics = snapshot
                 )
+                refreshActiveDraftStaticOverloadForRecovery(snapshot)
                 if (showFeedback) {
                     _statusMessage.value = if (snapshot.hasAnyMetric) {
                         "Health Connect synced!"
@@ -678,6 +820,55 @@ class TrainingViewModel(
 
     // --- ACTIVE WORKOUT SESSION ENGINE ---
 
+    private fun currentUnitSystem(): UnitSystem {
+        val prof = (userProfileState.value as? UiState.Success)?.data
+        return UnitSystem.safeValueOf(prof?.unitSystem)
+    }
+
+    private fun resolveExerciseEquipment(exerciseId: String, name: String): String {
+        val library = (exercisesState.value as? UiState.Success)?.data.orEmpty()
+        val match = library.firstOrNull {
+            (exerciseId.isNotBlank() && it.id == exerciseId) || it.name.equals(name, ignoreCase = true)
+        } ?: StarterCatalog.defaultExercises(currentDraftOwnerUid()).firstOrNull {
+            (exerciseId.isNotBlank() && it.id == exerciseId) || it.name.equals(name, ignoreCase = true)
+        }
+        return match?.equipment?.takeIf { it.isNotBlank() } ?: "Barbell"
+    }
+
+    private fun refreshActiveDraftStaticOverloadForRecovery(snapshot: com.example.data.HealthMetricsSnapshot) {
+        val current = _activeDraft.value ?: return
+        if (current.isBackdated || current.aiBoostApplied) return
+        val (zone, score) = ProgressiveOverloadEngine.resolveRecoveryZone(snapshot)
+        if (zone == current.recoveryZone && score == current.recoveryScore) return
+        val unitSystem = currentUnitSystem()
+        updateActiveDraft { draft ->
+            if (draft == null || draft.isBackdated || draft.aiBoostApplied) return@updateActiveDraft draft
+            draft.copy(
+                recoveryZone = zone,
+                recoveryScore = score,
+                exercises = draft.exercises.map { ex ->
+                    val plan = ProgressiveOverloadEngine.buildStaticExercisePlan(
+                        previousSets = ex.previousSets,
+                        targetSetsCount = ex.sets.size.coerceAtLeast(1),
+                        minReps = ex.targetMinReps,
+                        maxReps = ex.targetMaxReps,
+                        equipment = ex.equipment,
+                        primaryMuscle = ex.primaryMuscle,
+                        recoveryZone = zone,
+                        recoveryScore = score,
+                        unitSystem = unitSystem
+                    )
+                    ex.copy(
+                        overloadSummaryHint = plan.summaryHint,
+                        overloadRationale = plan.rationale,
+                        overloadSource = plan.source,
+                        setSuggestions = plan.setSuggestions
+                    )
+                }
+            )
+        }
+    }
+
     fun startWorkoutFromDay(
         day: DayTemplate,
         targetWeekKey: String = currentWeekKey(),
@@ -685,6 +876,13 @@ class TrainingViewModel(
     ) {
         val prog = activeProgram.value
         val pastWorkouts = (workoutsState.value as? UiState.Success)?.data ?: emptyList()
+        val isBackdated = scheduledDateMillis != null
+        val unitSystem = currentUnitSystem()
+        val (recoveryZone, recoveryScore) = if (isBackdated) {
+            RecoveryZone.UNAVAILABLE to null
+        } else {
+            ProgressiveOverloadEngine.resolveRecoveryZone(healthConnectState.value.metrics)
+        }
 
         val exerciseDrafts = day.exercises.mapIndexed { idx, rx ->
             val previousSessionEx = pastWorkouts
@@ -710,7 +908,8 @@ class TrainingViewModel(
                 )
             }
             val prevSets = previousSessionEx?.sets ?: emptyList()
-            val initialSets = (1..rx.targetSets.coerceAtLeast(1)).map { setNum ->
+            val targetSetsCount = rx.targetSets.coerceAtLeast(1)
+            val initialSets = (1..targetSetsCount).map { setNum ->
                 LoggedSet(
                     setNumber = setNum,
                     weightLbs = 0.0,
@@ -718,6 +917,22 @@ class TrainingViewModel(
                     effortLevel = EffortLevel.MODERATE.name,
                     completed = false,
                     hitPr = false
+                )
+            }
+            val equipment = resolveExerciseEquipment(rx.exerciseId, rx.name)
+            val overloadPlan = if (isBackdated) {
+                com.example.data.ExerciseOverloadPlan()
+            } else {
+                ProgressiveOverloadEngine.buildStaticExercisePlan(
+                    previousSets = prevSets,
+                    targetSetsCount = targetSetsCount,
+                    minReps = rx.minReps,
+                    maxReps = rx.maxReps,
+                    equipment = equipment,
+                    primaryMuscle = rx.primaryMuscle,
+                    recoveryZone = recoveryZone,
+                    recoveryScore = recoveryScore,
+                    unitSystem = unitSystem
                 )
             }
 
@@ -729,6 +944,8 @@ class TrainingViewModel(
                 restSeconds = rx.restSeconds,
                 targetRepRange = "${rx.minReps}-${rx.maxReps} reps" + if (rx.unilateral) " per side" else "",
                 targetMinReps = rx.minReps,
+                targetMaxReps = rx.maxReps,
+                equipment = equipment,
                 notes = previousSessionEx?.notes.orEmpty().ifBlank { rx.notes },
                 expanded = idx == 0,
                 warmupExpanded = prevWarmups.isNotEmpty(),
@@ -736,14 +953,21 @@ class TrainingViewModel(
                 previousWarmupSets = prevWarmups,
                 warmupSets = initialWarmups,
                 previousSets = prevSets,
-                sets = initialSets
+                sets = initialSets,
+                overloadSummaryHint = overloadPlan.summaryHint,
+                overloadRationale = overloadPlan.rationale,
+                overloadSource = overloadPlan.source,
+                setSuggestions = overloadPlan.setSuggestions
             )
         }
 
         restTimerJob?.cancel()
         NotificationHelper.cancelRestCompleteAlarm(getApplication())
+        NotificationHelper.cancelOngoingRestNotification(getApplication())
+        _aiBoostError.value = null
 
         val resolvedTargetWeek = targetWeekKey.ifBlank { currentWeekKey() }
+        val startedAt = System.currentTimeMillis()
         val newDraft = ActiveWorkoutDraft(
             programId = prog?.id ?: "prog_ulppl",
             dayKey = day.dayKey,
@@ -751,9 +975,15 @@ class TrainingViewModel(
             focusSubtitle = day.focusSubtitle,
             targetWeekKey = resolvedTargetWeek,
             scheduledDateMillis = scheduledDateMillis,
-            startedAtMillis = System.currentTimeMillis(),
+            startedAtMillis = startedAt,
+            lastActivityAtMillis = startedAt,
+            accumulatedIdleSeconds = 0,
             elapsedSeconds = 0,
-            exercises = exerciseDrafts
+            exercises = exerciseDrafts,
+            recoveryZone = recoveryZone,
+            recoveryScore = recoveryScore,
+            aiBoostApplied = false,
+            aiSessionHeadline = ""
         )
         _activeDraft.value = newDraft
         persistDraftSnapshot(newDraft)
@@ -764,13 +994,179 @@ class TrainingViewModel(
         }
     }
 
+    fun clearAiBoostError() {
+        _aiBoostError.value = null
+    }
+
+    fun applySuggestionToSet(exerciseIndex: Int, setIndex: Int) {
+        updateActiveDraft(markActivity = true) { draft ->
+            draft ?: return@updateActiveDraft null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { eIdx, ex ->
+                    if (eIdx != exerciseIndex) ex
+                    else {
+                        val suggestion = ex.setSuggestions.getOrNull(setIndex) ?: return@mapIndexed ex
+                        val updatedSets = ex.sets.mapIndexed { sIdx, s ->
+                            if (sIdx != setIndex || s.completed) s
+                            else s.copy(
+                                weightLbs = if (suggestion.suggestedWeightLbs > 0.0) suggestion.suggestedWeightLbs else s.weightLbs,
+                                reps = if (suggestion.suggestedReps > 0) suggestion.suggestedReps else s.reps
+                            )
+                        }
+                        ex.copy(
+                            sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+                                sets = updatedSets,
+                                historicalBest1Rm = ex.historicalBest1Rm
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun resetOverloadToStandard() {
+        val current = _activeDraft.value ?: return
+        if (current.isBackdated) return
+        val unitSystem = currentUnitSystem()
+        val (zone, score) = ProgressiveOverloadEngine.resolveRecoveryZone(healthConnectState.value.metrics)
+        _aiBoostError.value = null
+        updateActiveDraft { draft ->
+            if (draft == null || draft.isBackdated) return@updateActiveDraft draft
+            draft.copy(
+                recoveryZone = zone,
+                recoveryScore = score,
+                aiBoostApplied = false,
+                aiSessionHeadline = "",
+                exercises = draft.exercises.map { ex ->
+                    val plan = ProgressiveOverloadEngine.buildStaticExercisePlan(
+                        previousSets = ex.previousSets,
+                        targetSetsCount = ex.sets.size.coerceAtLeast(1),
+                        minReps = ex.targetMinReps,
+                        maxReps = ex.targetMaxReps,
+                        equipment = ex.equipment,
+                        primaryMuscle = ex.primaryMuscle,
+                        recoveryZone = zone,
+                        recoveryScore = score,
+                        unitSystem = unitSystem
+                    )
+                    ex.copy(
+                        overloadSummaryHint = plan.summaryHint,
+                        overloadRationale = plan.rationale,
+                        overloadSource = ProgressionSource.STATIC_RULE,
+                        setSuggestions = plan.setSuggestions
+                    )
+                }
+            )
+        }
+        _statusMessage.value = "Restored standard double-progression targets"
+    }
+
+    fun requestAiWorkoutOverload() {
+        if (_aiBoostLoading.value) return
+        val draft = _activeDraft.value ?: return
+        if (draft.isBackdated) return
+        if (isDemoMode) {
+            _aiBoostError.value = "Sign in with Google to use Gemini AI Adjust."
+            return
+        }
+        if (draft.exercises.none { ex -> ex.previousSets.any { it.weightLbs > 0.0 || it.reps > 0 } }) {
+            _aiBoostError.value = "Log at least one prior session of these exercises so AI Adjust can compare your history."
+            return
+        }
+        if (!aiUsageQuota.value.canBoostWorkout) {
+            _aiBoostError.value = "Daily AI Adjust limit reached ($DAILY_AI_BOOST_LIMIT/day). Standard targets remain active."
+            return
+        }
+
+        val uid = currentDraftOwnerUid()
+        val today = todayIsoDateKey()
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        val goal = FitnessGoal.safeValueOf(profile?.goal)
+        val unitSystem = UnitSystem.safeValueOf(profile?.unitSystem)
+        val pastWorkouts = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        val workoutsThisWeek = analyticsState.value.workoutsThisWeek
+        val healthMetrics = healthConnectState.value.metrics.takeIf { it.hasAnyMetric }
+        val (zone, score) = ProgressiveOverloadEngine.resolveRecoveryZone(healthMetrics)
+
+        viewModelScope.launch {
+            _aiBoostLoading.value = true
+            _aiBoostError.value = null
+            val res = aiRepo.generateWorkoutOverloadBoost(
+                dayTitle = draft.title,
+                dayKey = draft.dayKey,
+                goal = goal,
+                unitSystem = unitSystem,
+                exercises = draft.exercises,
+                pastWorkouts = pastWorkouts,
+                workoutsThisWeekCount = workoutsThisWeek,
+                healthMetrics = healthMetrics
+            )
+            if (res.isSuccess) {
+                val aiResult = res.getOrThrow()
+                updateActiveDraft { current ->
+                    if (current == null || current.isBackdated) return@updateActiveDraft current
+                    val updatedExercises = current.exercises.map { ex ->
+                        val exLower = ex.name.trim().lowercase(Locale.US)
+                        val directive = aiResult.directives.firstOrNull { d ->
+                            val dLower = d.exerciseName.trim().lowercase(Locale.US)
+                            dLower == exLower || exLower.contains(dLower) || dLower.contains(exLower)
+                        }
+                        if (directive == null) {
+                            ex
+                        } else {
+                            val plan = ProgressiveOverloadEngine.applyAiDirectiveToExercise(
+                                directive = directive,
+                                previousSets = ex.previousSets,
+                                targetSetsCount = ex.sets.size.coerceAtLeast(1),
+                                minReps = ex.targetMinReps,
+                                maxReps = ex.targetMaxReps,
+                                equipment = ex.equipment,
+                                unitSystem = unitSystem
+                            )
+                            ex.copy(
+                                overloadSummaryHint = plan.summaryHint,
+                                overloadRationale = plan.rationale,
+                                overloadSource = ProgressionSource.AI_BOOST,
+                                setSuggestions = plan.setSuggestions
+                            )
+                        }
+                    }
+                    current.copy(
+                        recoveryZone = zone,
+                        recoveryScore = score,
+                        aiBoostApplied = true,
+                        aiSessionHeadline = aiResult.sessionHeadline,
+                        exercises = updatedExercises
+                    )
+                }
+                prefs.recordAiWorkoutBoost(uid = uid, dayKey = today)
+                _statusMessage.value = "AI targets tuned for ${draft.title}!"
+            } else {
+                _aiBoostError.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Could not generate AI targets right now."
+            }
+            _aiBoostLoading.value = false
+        }
+    }
+
     private fun startElapsedClock() {
         elapsedJob?.cancel()
         elapsedJob = viewModelScope.launch {
             while (true) {
                 delay(1000L)
                 _activeDraft.update { draft ->
-                    draft?.copy(elapsedSeconds = ((System.currentTimeMillis() - draft.startedAtMillis) / 1000L).toInt().coerceAtLeast(0))
+                    if (draft == null || draft.isBackdated) {
+                        draft
+                    } else {
+                        draft.copy(
+                            elapsedSeconds = com.example.data.WorkoutIdleDurationTracker.computeActiveElapsedSeconds(
+                                startedAtMillis = draft.startedAtMillis,
+                                lastActivityAtMillis = draft.lastActivityAtMillis,
+                                accumulatedIdleSeconds = draft.accumulatedIdleSeconds
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -788,7 +1184,7 @@ class TrainingViewModel(
     }
 
     fun updateExerciseNotes(exerciseIndex: Int, notes: String) {
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
@@ -799,7 +1195,7 @@ class TrainingViewModel(
     }
 
     fun updateSetWeightReps(exerciseIndex: Int, setIndex: Int, weightLbs: Double, reps: Int) {
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
@@ -841,7 +1237,7 @@ class TrainingViewModel(
             effortLevel = effort.name
         )
 
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, item ->
@@ -867,7 +1263,7 @@ class TrainingViewModel(
     }
 
     fun uncheckSet(exerciseIndex: Int, setIndex: Int) {
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, item ->
@@ -889,21 +1285,43 @@ class TrainingViewModel(
     }
 
     fun addSetToActiveExercise(exerciseIndex: Int) {
-        updateActiveDraft { draft ->
+        val unitSystem = currentUnitSystem()
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
                     if (idx != exerciseIndex) ex
                     else {
+                        val nextSetNum = ex.sets.size + 1
                         val newSet = LoggedSet(
-                            setNumber = ex.sets.size + 1,
+                            setNumber = nextSetNum,
                             weightLbs = 0.0,
                             reps = 0,
                             effortLevel = EffortLevel.MODERATE.name,
                             completed = false,
                             hitPr = false
                         )
-                        ex.copy(sets = ex.sets + newSet)
+                        val extraSuggestion = if (draft.isBackdated) {
+                            null
+                        } else {
+                            val prevForSet = ex.previousSets.getOrNull(nextSetNum - 1)
+                                ?: ex.previousSets.lastOrNull { it.weightLbs > 0.0 || it.reps > 0 }
+                            ProgressiveOverloadEngine.computeSetSuggestion(
+                                setNumber = nextSetNum,
+                                prev = prevForSet,
+                                minReps = ex.targetMinReps,
+                                maxReps = ex.targetMaxReps,
+                                equipment = ex.equipment,
+                                primaryMuscle = ex.primaryMuscle,
+                                recoveryZone = draft.recoveryZone,
+                                recoveryScore = draft.recoveryScore,
+                                unitSystem = unitSystem
+                            )
+                        }
+                        ex.copy(
+                            sets = ex.sets + newSet,
+                            setSuggestions = if (extraSuggestion != null) ex.setSuggestions + extraSuggestion else ex.setSuggestions
+                        )
                     }
                 }
             )
@@ -922,7 +1340,7 @@ class TrainingViewModel(
     }
 
     fun addWarmupSetToActiveExercise(exerciseIndex: Int) {
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
@@ -947,7 +1365,7 @@ class TrainingViewModel(
     }
 
     fun generateWarmupRampForExercise(exerciseIndex: Int) {
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { idx, ex ->
@@ -977,7 +1395,7 @@ class TrainingViewModel(
     }
 
     fun updateWarmupSetWeightReps(exerciseIndex: Int, warmupIndex: Int, weightLbs: Double, reps: Int) {
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
@@ -1004,7 +1422,7 @@ class TrainingViewModel(
         val targetSet = targetEx.warmupSets.getOrNull(warmupIndex) ?: return
         val becomingCompleted = !targetSet.completed
 
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
@@ -1045,7 +1463,7 @@ class TrainingViewModel(
     }
 
     fun removeWarmupSet(exerciseIndex: Int, warmupIndex: Int) {
-        updateActiveDraft { draft ->
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
             draft.copy(
                 exercises = draft.exercises.mapIndexed { eIdx, ex ->
@@ -1076,8 +1494,26 @@ class TrainingViewModel(
             .filter { it.completed }
             .maxOfOrNull { it.estimatedOneRm() } ?: 0.0
 
-        updateActiveDraft { draft ->
+        val unitSystem = currentUnitSystem()
+        updateActiveDraft(markActivity = true) { draft ->
             draft ?: return@updateActiveDraft null
+            val prevSets = previousSessionEx?.sets ?: emptyList()
+            val equip = def.equipment.ifBlank { "Barbell" }
+            val plan = if (draft.isBackdated) {
+                com.example.data.ExerciseOverloadPlan()
+            } else {
+                ProgressiveOverloadEngine.buildStaticExercisePlan(
+                    previousSets = prevSets,
+                    targetSetsCount = 3,
+                    minReps = 8,
+                    maxReps = 12,
+                    equipment = equip,
+                    primaryMuscle = def.primaryMuscle,
+                    recoveryZone = draft.recoveryZone,
+                    recoveryScore = draft.recoveryScore,
+                    unitSystem = unitSystem
+                )
+            }
             val newEx = LoggedExerciseDraft(
                 exerciseId = def.id,
                 name = def.name,
@@ -1086,14 +1522,20 @@ class TrainingViewModel(
                 restSeconds = def.defaultRestSeconds,
                 targetRepRange = "8-12 reps" + if (def.unilateral) " per side" else "",
                 targetMinReps = 8,
+                targetMaxReps = 12,
+                equipment = equip,
                 notes = previousSessionEx?.notes.orEmpty().ifBlank { def.notes },
                 expanded = true,
                 historicalBest1Rm = best1Rm,
                 previousWarmupSets = previousSessionEx?.warmupSets ?: emptyList(),
-                previousSets = previousSessionEx?.sets ?: emptyList(),
+                previousSets = prevSets,
                 sets = (1..3).map {
                     LoggedSet(setNumber = it, weightLbs = 0.0, reps = 0, effortLevel = EffortLevel.MODERATE.name)
-                }
+                },
+                overloadSummaryHint = plan.summaryHint,
+                overloadRationale = plan.rationale,
+                overloadSource = plan.source,
+                setSuggestions = plan.setSuggestions
             )
             draft.copy(exercises = draft.exercises + newEx)
         }
@@ -1101,7 +1543,7 @@ class TrainingViewModel(
 
     fun startRestTimer(seconds: Int, exerciseName: String, scheduleAlarm: Boolean = true) {
         restTimerJob?.cancel()
-        val safeSec = seconds.coerceIn(10, 600)
+        val safeSec = seconds.coerceIn(1, 600)
         val targetElapsedMs = SystemClock.elapsedRealtime() + safeSec * 1000L
         val targetWallClockMs = System.currentTimeMillis() + safeSec * 1000L
         val sessionId = UUID.randomUUID().toString()
@@ -1116,17 +1558,33 @@ class TrainingViewModel(
             )
         }
 
+        val nextPreview = ProgressiveOverloadEngine.buildNextSetNotificationPreview(
+            draft = _activeDraft.value,
+            exerciseName = exerciseName,
+            unitSystem = currentUnitSystem()
+        )
+
         if (scheduleAlarm && restTimerAlertEnabled.value) {
             NotificationHelper.scheduleRestCompleteAlarm(
                 context = getApplication(),
                 delaySeconds = safeSec,
                 exerciseName = exerciseName,
                 vibrate = hapticCueEnabled.value,
-                timerSessionId = sessionId
+                timerSessionId = sessionId,
+                nextSetPreview = nextPreview
             )
         } else {
             NotificationHelper.cancelRestCompleteAlarm(getApplication())
         }
+        NotificationHelper.showOngoingRestNotification(
+            context = getApplication(),
+            endWallClockMs = targetWallClockMs,
+            totalSeconds = safeSec,
+            exerciseName = exerciseName,
+            vibrate = hapticCueEnabled.value,
+            timerSessionId = sessionId,
+            nextSetPreview = nextPreview
+        )
 
         restTimerJob = viewModelScope.launch {
             while (true) {
@@ -1141,12 +1599,20 @@ class TrainingViewModel(
                 if (remainingSec <= 0) {
                     persistDraftSnapshot(_activeDraft.value)
                     if (restTimerAlertEnabled.value) {
+                        val livePreview = ProgressiveOverloadEngine.buildNextSetNotificationPreview(
+                            draft = _activeDraft.value,
+                            exerciseName = exerciseName,
+                            unitSystem = currentUnitSystem()
+                        ).ifBlank { nextPreview }
                         NotificationHelper.notifyRestComplete(
                             context = getApplication(),
                             exerciseName = exerciseName,
                             vibrate = hapticCueEnabled.value,
-                            timerSessionId = sessionId
+                            timerSessionId = sessionId,
+                            nextSetPreview = livePreview
                         )
+                    } else {
+                        NotificationHelper.cancelOngoingRestNotification(getApplication())
                     }
                     break
                 }
@@ -1169,6 +1635,7 @@ class TrainingViewModel(
         restTimerJob?.cancel()
         activeRestSessionId = ""
         NotificationHelper.cancelRestCompleteAlarm(getApplication())
+        NotificationHelper.cancelOngoingRestNotification(getApplication())
         updateActiveDraft {
             it?.copy(
                 restTimerRemainingSec = 0,
@@ -1184,6 +1651,8 @@ class TrainingViewModel(
         restTimerJob?.cancel()
         activeRestSessionId = ""
         NotificationHelper.cancelRestCompleteAlarm(getApplication())
+        NotificationHelper.cancelOngoingRestNotification(getApplication())
+        _aiBoostError.value = null
         _activeDraft.value = null
         persistDraftSnapshot(null)
     }
@@ -1220,13 +1689,24 @@ class TrainingViewModel(
         val backdatedMillis = draft.scheduledDateMillis?.coerceAtMost(nowMillis - 2_000L)
         val createdAtTs = backdatedMillis?.let { Timestamp(Date(it)) } ?: Timestamp.now()
 
+        val activeDurationSec = if (draft.isBackdated) {
+            0
+        } else {
+            com.example.data.WorkoutIdleDurationTracker.computeActiveElapsedSeconds(
+                startedAtMillis = draft.startedAtMillis,
+                lastActivityAtMillis = draft.lastActivityAtMillis,
+                accumulatedIdleSeconds = draft.accumulatedIdleSeconds,
+                nowMillis = nowMillis
+            ).coerceAtLeast(60)
+        }
+
         val session = WorkoutSession(
             programId = draft.programId,
             dayKey = draft.dayKey,
             weekKey = resolvedWeekKey,
             title = draft.title,
             focusSubtitle = draft.focusSubtitle,
-            durationSeconds = if (draft.isBackdated) 0 else draft.elapsedSeconds.coerceAtLeast(60),
+            durationSeconds = activeDurationSec,
             totalVolumeLbs = totalVol,
             prCount = prCount,
             activityType = ActivityType.STRENGTH.name,
@@ -1250,6 +1730,8 @@ class TrainingViewModel(
             restTimerJob?.cancel()
             activeRestSessionId = ""
             NotificationHelper.cancelRestCompleteAlarm(getApplication())
+            NotificationHelper.cancelOngoingRestNotification(getApplication())
+            _aiBoostError.value = null
             _activeDraft.value = null
             persistDraftSnapshot(null)
             _completedSummary.value = savedSession
@@ -1290,6 +1772,8 @@ class TrainingViewModel(
                     restTimerJob?.cancel()
                     activeRestSessionId = ""
                     NotificationHelper.cancelRestCompleteAlarm(getApplication())
+                    NotificationHelper.cancelOngoingRestNotification(getApplication())
+                    _aiBoostError.value = null
                     _activeDraft.value = null
                     persistDraftSnapshot(null)
                     _completedSummary.value = saved
@@ -1469,6 +1953,75 @@ class TrainingViewModel(
                 "Moved ${session.title} to $dateLabel"
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "Could not update workout date"
+            }
+        }
+    }
+
+    fun updateCompletedWorkoutSession(
+        original: WorkoutSession,
+        updatedExercises: List<LoggedExercise>,
+        updatedNotes: String?,
+        onSaved: () -> Unit = {}
+    ) {
+        if (original.id.isBlank()) return
+        val normalizedExercises = updatedExercises.map { ex ->
+            ex.copy(
+                warmupSets = ex.warmupSets.mapIndexed { idx, s -> s.copy(setNumber = idx + 1) },
+                sets = ex.sets.mapIndexed { idx, s -> s.copy(setNumber = idx + 1) }
+            )
+        }
+        val recomputedVolume = normalizedExercises.sumOf { ex ->
+            ex.sets.sumOf { it.volumeLbs() }
+        }.coerceAtLeast(0.0)
+        val recomputedPrCount = normalizedExercises.count { ex ->
+            ex.hitPr || ex.sets.any { it.hitPr && it.completed }
+        }
+        val cleanNotes = updatedNotes?.trim()?.takeIf { it.isNotEmpty() }
+
+        if (isDemoMode) {
+            _demoWorkouts.update { list ->
+                list.map { item ->
+                    if (item.id == original.id) {
+                        item.copy(
+                            exercises = normalizedExercises,
+                            totalVolumeLbs = recomputedVolume,
+                            prCount = recomputedPrCount,
+                            notes = cleanNotes,
+                            updatedAt = Timestamp.now()
+                        )
+                    } else {
+                        item
+                    }
+                }
+            }
+            _statusMessage.value = "Updated ${original.title}"
+            onSaved()
+            return
+        }
+
+        val existingSessions = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        val projectedTotalVolume = existingSessions.sumOf { item ->
+            if (item.id == original.id) recomputedVolume else item.totalVolumeLbs
+        }
+        viewModelScope.launch {
+            _isSavingWorkout.value = true
+            try {
+                val res = repo!!.updateCompletedWorkoutExercises(
+                    workoutId = original.id,
+                    exercises = normalizedExercises,
+                    totalVolumeLbs = recomputedVolume,
+                    prCount = recomputedPrCount,
+                    notes = cleanNotes,
+                    newTotalVolumeLbs = projectedTotalVolume
+                )
+                if (res.isSuccess) {
+                    _statusMessage.value = "Updated ${original.title}"
+                    onSaved()
+                } else {
+                    _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Could not save workout changes"
+                }
+            } finally {
+                _isSavingWorkout.value = false
             }
         }
     }
@@ -1883,6 +2436,7 @@ class TrainingViewModel(
     companion object {
         const val WEEKLY_AI_REVIEW_LIMIT = 2
         const val DAILY_AI_CHAT_LIMIT = 10
+        const val DAILY_AI_BOOST_LIMIT = 2
         const val AI_REVIEW_WINDOW_MILLIS = 7L * 24L * 60L * 60L * 1000L
 
         fun factory(application: Application, isDemoMode: Boolean): ViewModelProvider.Factory =

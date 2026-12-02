@@ -22,13 +22,19 @@ data class ActiveWorkoutDraft(
     val targetWeekKey: String = "",
     val scheduledDateMillis: Long? = null,
     val startedAtMillis: Long = System.currentTimeMillis(),
+    val lastActivityAtMillis: Long = startedAtMillis,
+    val accumulatedIdleSeconds: Int = 0,
     val elapsedSeconds: Int = 0,
     val exercises: List<LoggedExerciseDraft> = emptyList(),
     val restTimerRemainingSec: Int = 0,
     val restTimerTotalSec: Int = 0,
     val restTimerExerciseName: String = "",
     val restTimerEndWallClockMs: Long = 0L,
-    val sessionNotes: String = ""
+    val sessionNotes: String = "",
+    val recoveryZone: com.example.data.RecoveryZone = com.example.data.RecoveryZone.UNAVAILABLE,
+    val recoveryScore: Int? = null,
+    val aiBoostApplied: Boolean = false,
+    val aiSessionHeadline: String = ""
 ) {
     val isBackdated: Boolean
         get() = scheduledDateMillis != null
@@ -42,6 +48,8 @@ data class LoggedExerciseDraft(
     val restSeconds: Int,
     val targetRepRange: String = "",
     val targetMinReps: Int = 8,
+    val targetMaxReps: Int = 12,
+    val equipment: String = "Barbell",
     val notes: String = "",
     val expanded: Boolean = false,
     val warmupExpanded: Boolean = false,
@@ -49,7 +57,11 @@ data class LoggedExerciseDraft(
     val previousWarmupSets: List<com.example.data.LoggedSet> = emptyList(),
     val warmupSets: List<com.example.data.LoggedSet> = emptyList(),
     val previousSets: List<com.example.data.LoggedSet> = emptyList(),
-    val sets: List<com.example.data.LoggedSet> = emptyList()
+    val sets: List<com.example.data.LoggedSet> = emptyList(),
+    val overloadSummaryHint: String = "",
+    val overloadRationale: String = "",
+    val overloadSource: com.example.data.ProgressionSource = com.example.data.ProgressionSource.STATIC_RULE,
+    val setSuggestions: List<com.example.data.SetProgressionSuggestion> = emptyList()
 ) {
     val hitPr: Boolean get() = sets.any { it.hitPr }
     val allDone: Boolean get() = sets.isNotEmpty() && sets.all { it.completed }
@@ -81,13 +93,17 @@ data class AiUsageQuota(
     val weeklyReviewLimit: Int = 2,
     val dailyChatUsed: Int = 0,
     val dailyChatLimit: Int = 10,
+    val dailyBoostUsed: Int = 0,
+    val dailyBoostLimit: Int = 2,
     val workoutsLoggedCount: Int = 0,
     val requiresSignIn: Boolean = false
 ) {
     val weeklyReviewsRemaining: Int get() = (weeklyReviewLimit - weeklyReviewsUsed).coerceAtLeast(0)
     val dailyChatRemaining: Int get() = (dailyChatLimit - dailyChatUsed).coerceAtLeast(0)
+    val dailyBoostRemaining: Int get() = (dailyBoostLimit - dailyBoostUsed).coerceAtLeast(0)
     val hasLoggedWorkouts: Boolean get() = workoutsLoggedCount > 0
     val canGenerateReview: Boolean get() = !requiresSignIn && hasLoggedWorkouts && weeklyReviewsRemaining > 0
     val canAskCoach: Boolean get() = !requiresSignIn && dailyChatRemaining > 0
+    val canBoostWorkout: Boolean get() = !requiresSignIn && dailyBoostRemaining > 0
 }
 

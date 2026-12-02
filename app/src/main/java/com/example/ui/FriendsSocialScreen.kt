@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ExportService
 import com.example.data.PublicProfile
@@ -281,8 +282,16 @@ fun FriendsSocialScreen(
             // Feed Tabs: Friends & Mine vs Community
             item {
                 TabRow(selectedTabIndex = feedTab, containerColor = MaterialTheme.colorScheme.background) {
-                    Tab(selected = feedTab == 0, onClick = { feedTab = 0 }, text = { Text("Friends Feed (${friendsFeed.size})") })
-                    Tab(selected = feedTab == 1, onClick = { feedTab = 1 }, text = { Text("Community (${communityFeed.size})") })
+                    Tab(
+                        selected = feedTab == 0,
+                        onClick = { feedTab = 0 },
+                        text = { Text("Friends Feed (${friendsFeed.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                    Tab(
+                        selected = feedTab == 1,
+                        onClick = { feedTab = 1 },
+                        text = { Text("Community (${communityFeed.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
                 }
             }
 

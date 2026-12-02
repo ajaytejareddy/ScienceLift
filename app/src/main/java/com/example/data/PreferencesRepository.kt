@@ -27,6 +27,7 @@ class PreferencesRepository(private val context: Context) {
         val HAPTIC_CUE = booleanPreferencesKey("haptic_cue")
         val HEALTH_CONNECT_AUTO_WRITE = booleanPreferencesKey("health_connect_auto_write")
         val AI_CHAT_USAGE = stringPreferencesKey("ai_chat_usage")
+        val AI_BOOST_USAGE = stringPreferencesKey("ai_boost_usage")
         val ANALYTICS_TIMEFRAME = stringPreferencesKey("analytics_timeframe")
     }
 
@@ -49,6 +50,10 @@ class PreferencesRepository(private val context: Context) {
 
     val dailyAiChatUsage: Flow<DailyAiChatUsage> = context.dataStore.data.map { prefs ->
         parseDailyAiChatUsage(prefs[Keys.AI_CHAT_USAGE])
+    }
+
+    val dailyAiBoostUsage: Flow<DailyAiChatUsage> = context.dataStore.data.map { prefs ->
+        parseDailyAiChatUsage(prefs[Keys.AI_BOOST_USAGE])
     }
 
     val analyticsTimeframe: Flow<AnalyticsTimeframe> = context.dataStore.data.map { prefs ->
@@ -77,6 +82,15 @@ class PreferencesRepository(private val context: Context) {
             val current = parseDailyAiChatUsage(prefs[Keys.AI_CHAT_USAGE])
             val nextCount = if (current.uid == uid && current.dayKey == dayKey) current.count + 1 else 1
             prefs[Keys.AI_CHAT_USAGE] = "$uid|$dayKey|$nextCount"
+        }
+    }
+
+    suspend fun recordAiWorkoutBoost(uid: String, dayKey: String) {
+        if (uid.isBlank() || dayKey.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = parseDailyAiChatUsage(prefs[Keys.AI_BOOST_USAGE])
+            val nextCount = if (current.uid == uid && current.dayKey == dayKey) current.count + 1 else 1
+            prefs[Keys.AI_BOOST_USAGE] = "$uid|$dayKey|$nextCount"
         }
     }
 

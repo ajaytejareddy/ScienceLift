@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Set to true after registering your Play App Signing SHA-256 certificate under
+        Firebase Console -> App Check -> Play Integrity. When true, Google Play installs
+        use PlayIntegrityAppCheckProviderFactory (falling back to reCAPTCHA Enterprise on
+        sideloaded APKs). When false, release builds use the provisioned reCAPTCHA Enterprise
+        provider so App Check remains active without locking out unlinked Play builds.
+    -->
+    <bool name="use_play_integrity_app_check">false</bool>
+</resources>

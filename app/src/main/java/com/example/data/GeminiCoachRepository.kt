@@ -39,12 +39,58 @@ class GeminiCoachRepository {
         )
     )
 
+    private val sessionOverloadSchema = Schema.obj(
+        properties = mapOf(
+            "sessionHeadline" to Schema.string(
+                description = "Concise 1-sentence coaching headline (max 90 chars) explaining today's overall progressive overload strategy based on last week + recovery."
+            ),
+            "directives" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "exerciseName" to Schema.string(description = "Exact exercise name from today's workout list"),
+                        "weightDirection" to Schema.enumeration(
+                            values = listOf("INCREASE_STRONG", "INCREASE_MILD", "HOLD", "DECREASE", "NONE"),
+                            description = "Direction cue for working weight"
+                        ),
+                        "repsDirection" to Schema.enumeration(
+                            values = listOf("INCREASE_STRONG", "INCREASE_MILD", "HOLD", "DECREASE", "NONE"),
+                            description = "Direction cue for target reps"
+                        ),
+                        "weightDeltaDisplay" to Schema.double(
+                            description = "Suggested weight change in the athlete's preferred unit (LBS or KG), e.g. 5.0, 2.5, 0.0, or -10.0"
+                        ),
+                        "repsDelta" to Schema.integer(
+                            description = "Suggested rep change relative to last session's reps, e.g. 1, 2, 0, or -2 when increasing load"
+                        ),
+                        "summaryHint" to Schema.string(
+                            description = "Compact UI pill hint (max 34 chars), e.g. '+5 lbs → 6+ reps' or '+1-2 reps @ 110 lbs' or 'Hold load • high fatigue'"
+                        ),
+                        "rationale" to Schema.string(
+                            description = "Short 1-2 sentence explanation citing last week's performance, effort/RPE, and today's wearable recovery."
+                        )
+                    )
+                ),
+                description = "One progressive overload directive per exercise in today's session"
+            )
+        )
+    )
+
     private val structuredModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = reviewSchema
+            }
+        )
+    }
+
+    private val overloadModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = sessionOverloadSchema
             }
         )
     }
@@ -185,6 +231,150 @@ class GeminiCoachRepository {
                     emit(accumulated.toString())
                 }
             }
+        }
+    }
+
+    suspend fun generateWorkoutOverloadBoost(
+        dayTitle: String,
+        dayKey: String,
+        goal: FitnessGoal,
+        unitSystem: UnitSystem,
+        exercises: List<com.example.viewmodel.LoggedExerciseDraft>,
+        pastWorkouts: List<WorkoutSession>,
+        workoutsThisWeekCount: Int,
+        healthMetrics: HealthMetricsSnapshot? = null
+    ): Result<AiSessionOverloadResult> {
+        return try {
+            val matchingDayLastWeek = pastWorkouts.firstOrNull { session ->
+                session.activityType == ActivityType.STRENGTH.name &&
+                    (session.dayKey.equals(dayKey, ignoreCase = true) ||
+                        session.title.equals(dayTitle, ignoreCase = true))
+            }
+
+            val prompt = buildString {
+                appendLine("You are ScienceLift AI Progressive Overload Coach (evidence-based strength & hypertrophy).")
+                appendLine("Today's Workout: $dayTitle (Day: $dayKey)")
+                appendLine("Athlete Goal: ${goal.label} (${goal.subtitle})")
+                appendLine("Preferred Weight Unit: ${unitSystem.suffix}")
+                appendLine("Workouts Already Logged This Week: $workoutsThisWeekCount")
+                appendLine()
+                val healthContext = healthMetrics?.toCoachContextString()
+                if (!healthContext.isNullOrBlank()) {
+                    val (zone, score) = ProgressiveOverloadEngine.resolveRecoveryZone(healthMetrics)
+                    appendLine("Today's Wearable Recovery Biometrics (WHOOP / Pixel Watch / Health Connect):")
+                    appendLine("- Recovery Zone: ${zone.label} (Score: ${score ?: "N/A"}/100)")
+                    appendLine("- Details: $healthContext")
+                    appendLine("- Rule: If recovery is RED (<34), prioritize holding loads or conservative -5% to -10% trims. If YELLOW (34-66), progress steadily (+1 rep or modest load step only where reps hit ceiling). If GREEN (>=67), push progressive overload on lifts with headroom.")
+                } else {
+                    appendLine("Today's Wearable Recovery Biometrics: Unavailable — apply standard evidence-based double progression.")
+                }
+
+                appendLine()
+                if (matchingDayLastWeek != null) {
+                    appendLine("Last Matching Day Session ($dayKey — ${matchingDayLastWeek.title}, Volume: ${unitSystem.formatWeight(matchingDayLastWeek.totalVolumeLbs)} ${unitSystem.suffix}):")
+                    matchingDayLastWeek.exercises.forEach { ex ->
+                        val setsStr = ex.sets.filter { it.completed }.joinToString(", ") {
+                            "${unitSystem.formatWeight(it.weightLbs)}x${it.reps}(${it.effortLevel})"
+                        }
+                        if (setsStr.isNotBlank()) {
+                            appendLine("  * ${ex.name}: $setsStr")
+                        }
+                    }
+                    if (!matchingDayLastWeek.notes.isNullOrBlank()) {
+                        appendLine("  * Session Notes: ${matchingDayLastWeek.notes}")
+                    }
+                } else {
+                    appendLine("Last Matching Day Session: None recorded yet for $dayKey.")
+                }
+
+                appendLine()
+                appendLine("Today's Planned Exercises & Recent Lift History (return one directive per exercise using its EXACT name):")
+                exercises.forEach { ex ->
+                    appendLine("- Exercise: ${ex.name} | Equipment: ${ex.equipment} | Muscle: ${ex.primaryMuscle} | Target Range: ${ex.targetMinReps}-${ex.targetMaxReps} reps")
+                    if (ex.notes.isNotBlank()) {
+                        appendLine("  Notes: ${ex.notes.take(120)}")
+                    }
+                    val recentOccurrences = pastWorkouts
+                        .filter { it.activityType == ActivityType.STRENGTH.name }
+                        .mapNotNull { session ->
+                            val match = session.exercises.firstOrNull {
+                                it.exerciseId == ex.exerciseId || it.name.equals(ex.name, ignoreCase = true)
+                            }
+                            if (match != null && match.sets.any { it.completed }) {
+                                session.dayKey to match
+                            } else null
+                        }
+                        .take(3)
+
+                    if (recentOccurrences.isEmpty()) {
+                        appendLine("  History: No prior logged sets (baseline session — set weightDeltaDisplay=0, repsDelta=0, weightDirection=NONE, repsDirection=NONE).")
+                    } else {
+                        recentOccurrences.forEachIndexed { occIdx, (occDay, loggedEx) ->
+                            val setsStr = loggedEx.sets.filter { it.completed }.joinToString(", ") {
+                                "${unitSystem.formatWeight(it.weightLbs)}x${it.reps}(${it.effortLevel})"
+                            }
+                            appendLine("  Prior #${occIdx + 1} ($occDay): $setsStr")
+                        }
+                    }
+                }
+
+                appendLine()
+                appendLine("Safety & Formatting Rules:")
+                appendLine("1. Compare today against last week's matching day + recent progression trajectory + today's wearable recovery.")
+                appendLine("2. Never suggest aggressive jumps (>+10% load). Keep weightDeltaDisplay realistic for ${unitSystem.suffix} (${if (unitSystem == UnitSystem.KG) "1.0, 2.0, 2.5, or 5.0 kg" else "2.5, 5.0, or 10.0 lbs"}). When adding weight at top of rep range, set repsDelta negative so reps reset near targetMinReps.")
+                appendLine("3. Keep summaryHint ultra-short (max 32 chars) and rationale concise, concrete, and encouraging.")
+            }
+
+            val response = withTimeout(45_000L) {
+                overloadModel.generateContent(prompt)
+            }
+            val jsonText = response.text
+                ?: return Result.failure(IllegalStateException("Gemini returned an empty response."))
+
+            val json = JSONObject(jsonText)
+            val headline = json.optString("sessionHeadline", "AI targets tuned to your history & recovery.")
+                .trim()
+                .take(120)
+            val directivesJson = json.optJSONArray("directives")
+            val directives = mutableListOf<AiExerciseOverloadDirective>()
+            if (directivesJson != null) {
+                for (i in 0 until directivesJson.length()) {
+                    val obj = directivesJson.getJSONObject(i)
+                    val exName = obj.optString("exerciseName", "").trim()
+                    if (exName.isBlank()) continue
+                    directives.add(
+                        AiExerciseOverloadDirective(
+                            exerciseName = exName,
+                            weightDirection = ProgressionDirection.safeValueOf(obj.optString("weightDirection")),
+                            repsDirection = ProgressionDirection.safeValueOf(obj.optString("repsDirection")),
+                            weightDeltaDisplay = obj.optDouble("weightDeltaDisplay", 0.0)
+                                .let { if (it.isNaN() || it.isInfinite()) 0.0 else it },
+                            repsDelta = obj.optInt("repsDelta", 0),
+                            summaryHint = obj.optString("summaryHint", "").trim().take(48),
+                            rationale = obj.optString("rationale", "").trim().take(260)
+                        )
+                    )
+                }
+            }
+
+            if (directives.isEmpty()) {
+                return Result.failure(IllegalStateException("Gemini did not return any exercise recommendations."))
+            }
+
+            Result.success(
+                AiSessionOverloadResult(
+                    sessionHeadline = headline,
+                    directives = directives
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(AI_TAG, "Workout overload boost timed out", e)
+            Result.failure(Exception("AI Adjust timed out after 45 seconds. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AI_TAG, "Workout overload boost failed", e)
+            Result.failure(Exception(e.localizedMessage ?: "Failed to generate AI progressive overload targets."))
         }
     }
 }

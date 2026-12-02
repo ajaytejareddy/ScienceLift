@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.ActivityType
 import com.example.data.AnalyticsTimeframe
 import com.example.data.ScheduleReorderHelper
 import com.example.data.TrainingAnalyticsCalculator
@@ -71,7 +73,8 @@ fun ProgressAnalyticsScreen(
     unitSystem: UnitSystem,
     onShareSession: (WorkoutSession) -> Unit,
     onDeleteSession: (String) -> Unit,
-    onRescheduleSessionDate: (WorkoutSession, Long) -> Unit = { _, _ -> }
+    onRescheduleSessionDate: (WorkoutSession, Long) -> Unit = { _, _ -> },
+    onReviewSession: ((WorkoutSession) -> Unit)? = null
 ) {
     val ext = LocalScienceLiftColors.current
     val filteredWorkouts = remember(workouts, selectedTimeframe) {
@@ -331,17 +334,39 @@ fun ProgressAnalyticsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        TextButton(
-                                            onClick = { reschedulingSession = session },
-                                            modifier = Modifier.testTag("edit_date_${session.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.CalendarMonth,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Edit Date")
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (
+                                                onReviewSession != null &&
+                                                session.activityType == ActivityType.STRENGTH.name &&
+                                                session.exercises.isNotEmpty()
+                                            ) {
+                                                TextButton(
+                                                    onClick = { onReviewSession(session) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier.testTag("review_history_${session.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Visibility,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Review", maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = { reschedulingSession = session },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("edit_date_${session.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CalendarMonth,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Edit Date", maxLines = 1, softWrap = false)
+                                            }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(onClick = { onShareSession(session) }) {

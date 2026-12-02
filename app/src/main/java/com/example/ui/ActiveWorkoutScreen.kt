@@ -4,6 +4,12 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +17,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,17 +44,25 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timer
@@ -67,6 +82,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,13 +90,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +116,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffortLevel
 import com.example.data.ExerciseDefinition
+import com.example.data.ProgressionDirection
+import com.example.data.ProgressionSource
+import com.example.data.RecoveryZone
+import com.example.data.SetProgressionSuggestion
 import com.example.data.UnitSystem
 import com.example.data.WorkoutCompletionFormatter
 import com.example.ui.theme.LocalScienceLiftColors
@@ -104,6 +134,15 @@ fun ActiveWorkoutScreen(
     unitSystem: UnitSystem,
     exerciseLibrary: List<ExerciseDefinition>,
     isSaving: Boolean = false,
+    aiBoostLoading: Boolean = false,
+    aiBoostError: String? = null,
+    canUseAiBoost: Boolean = true,
+    aiBoostRemaining: Int = 2,
+    isDemoMode: Boolean = false,
+    onRequestAiBoost: () -> Unit = {},
+    onResetAiBoost: () -> Unit = {},
+    onDismissAiBoostError: () -> Unit = {},
+    onApplySetSuggestion: (Int, Int) -> Unit = { _, _ -> },
     onMinimize: () -> Unit,
     onFinish: (String) -> Unit,
     onDiscard: () -> Unit,
@@ -135,6 +174,8 @@ fun ActiveWorkoutScreen(
     var showCheckInSheet by remember { mutableStateOf(false) }
     var showAddExercise by remember { mutableStateOf(false) }
     var effortPickerTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var overloadDialogTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var appliedTargetEvent by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
 
     val doneCount = draft.exercises.count { it.allDone }
     val totalCount = draft.exercises.size.coerceAtLeast(1)
@@ -142,6 +183,12 @@ fun ActiveWorkoutScreen(
     val totalWorkingSets = draft.exercises.sumOf { it.sets.size }
 
     val view = LocalView.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(
@@ -167,7 +214,13 @@ fun ActiveWorkoutScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(onClick = onMinimize, enabled = !isSaving) {
+                    IconButton(
+                        onClick = {
+                            dismissKeyboard()
+                            onMinimize()
+                        },
+                        enabled = !isSaving
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Minimize workout")
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -200,6 +253,7 @@ fun ActiveWorkoutScreen(
 
                 Button(
                     onClick = {
+                        dismissKeyboard()
                         when {
                             isSaving -> Unit
                             completedWorkingSets == 0 -> showEmptyFinishDialog = true
@@ -253,6 +307,33 @@ fun ActiveWorkoutScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            // Readiness & On-Demand Progressive Overload Strip (live sessions only)
+            if (!draft.isBackdated) {
+                Spacer(Modifier.height(8.dp))
+                WorkoutReadinessOverloadStrip(
+                    recoveryZone = draft.recoveryZone,
+                    recoveryScore = draft.recoveryScore,
+                    aiBoostApplied = draft.aiBoostApplied,
+                    aiSessionHeadline = draft.aiSessionHeadline,
+                    aiBoostLoading = aiBoostLoading,
+                    aiBoostError = aiBoostError,
+                    canUseAiBoost = canUseAiBoost,
+                    aiBoostRemaining = aiBoostRemaining,
+                    isDemoMode = isDemoMode,
+                    onRequestAiBoost = {
+                        dismissKeyboard()
+                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        onRequestAiBoost()
+                    },
+                    onResetAiBoost = {
+                        dismissKeyboard()
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onResetAiBoost()
+                    },
+                    onDismissError = onDismissAiBoostError
+                )
+            }
         }
 
         // Expandable Exercise Accordion List
@@ -262,8 +343,8 @@ fun ActiveWorkoutScreen(
                 .fillMaxWidth()
                 .widthIn(max = 640.dp),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
+                start = 12.dp,
+                end = 12.dp,
                 top = 10.dp,
                 bottom = if (draft.restTimerRemainingSec > 0) 14.dp else 14.dp + navBarBottomPadding
             ),
@@ -277,25 +358,45 @@ fun ActiveWorkoutScreen(
                     exerciseIndex = exIndex,
                     exercise = ex,
                     unitSystem = unitSystem,
+                    isBackdated = draft.isBackdated,
+                    appliedTargetEvent = appliedTargetEvent,
                     onToggleExpand = {
+                        dismissKeyboard()
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onToggleExpand(exIndex)
                     },
                     onUpdateNotes = { onUpdateNotes(exIndex, it) },
                     onUpdateSet = { setIdx, weightLbs, reps -> onUpdateSet(exIndex, setIdx, weightLbs, reps) },
                     onEffortCheckClick = { setIdx ->
+                        dismissKeyboard()
                         view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         effortPickerTarget = exIndex to setIdx
                     },
-                    onAddSet = { onAddSet(exIndex) },
+                    onInspectOverload = { setIdx ->
+                        dismissKeyboard()
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        overloadDialogTarget = exIndex to setIdx
+                    },
+                    onAddSet = {
+                        dismissKeyboard()
+                        onAddSet(exIndex)
+                    },
                     onToggleWarmupExpand = {
+                        dismissKeyboard()
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onToggleWarmupExpand(exIndex)
                     },
-                    onAddWarmupSet = { onAddWarmupSet(exIndex) },
-                    onGenerateWarmupRamp = { onGenerateWarmupRamp(exIndex) },
+                    onAddWarmupSet = {
+                        dismissKeyboard()
+                        onAddWarmupSet(exIndex)
+                    },
+                    onGenerateWarmupRamp = {
+                        dismissKeyboard()
+                        onGenerateWarmupRamp(exIndex)
+                    },
                     onUpdateWarmupSet = { wIdx, weightLbs, reps -> onUpdateWarmupSet(exIndex, wIdx, weightLbs, reps) },
                     onToggleWarmupComplete = { wIdx ->
+                        dismissKeyboard()
                         val wasCompleted = ex.warmupSets.getOrNull(wIdx)?.completed == true
                         val feedback = when {
                             wasCompleted -> HapticFeedbackConstants.CLOCK_TICK
@@ -305,16 +406,28 @@ fun ActiveWorkoutScreen(
                         view.performHapticFeedback(feedback)
                         onToggleWarmupComplete(exIndex, wIdx)
                     },
-                    onRemoveWarmupSet = { wIdx -> onRemoveWarmupSet(exIndex, wIdx) },
-                    onStartRest = { onStartRest(ex.restSeconds, ex.name) },
-                    onOpenFormGuide = { onOpenExerciseGuide(ex.exerciseId, ex.name) }
+                    onRemoveWarmupSet = { wIdx ->
+                        dismissKeyboard()
+                        onRemoveWarmupSet(exIndex, wIdx)
+                    },
+                    onStartRest = {
+                        dismissKeyboard()
+                        onStartRest(ex.restSeconds, ex.name)
+                    },
+                    onOpenFormGuide = {
+                        dismissKeyboard()
+                        onOpenExerciseGuide(ex.exerciseId, ex.name)
+                    }
                 )
             }
 
             item {
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
-                    onClick = { showAddExercise = true },
+                    onClick = {
+                        dismissKeyboard()
+                        showAddExercise = true
+                    },
                     enabled = !isSaving,
                     border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(14.dp),
@@ -337,7 +450,10 @@ fun ActiveWorkoutScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     TextButton(
-                        onClick = { showDiscardConfirm = true },
+                        onClick = {
+                            dismissKeyboard()
+                            showDiscardConfirm = true
+                        },
                         enabled = !isSaving,
                         modifier = Modifier.testTag("discard_workout_button")
                     ) {
@@ -567,15 +683,275 @@ fun ActiveWorkoutScreen(
                 isAlreadyCompleted = targetSet.completed,
                 selectedEffort = if (targetSet.completed) EffortLevel.safeValueOf(targetSet.effortLevel) else null,
                 onSelectEffort = { chosen ->
+                    dismissKeyboard()
                     onCompleteSetWithEffort(exIdx, setIdx, chosen)
                     effortPickerTarget = null
                 },
                 onMarkIncomplete = {
+                    dismissKeyboard()
                     onUncheckSet(exIdx, setIdx)
                     effortPickerTarget = null
                 },
-                onDismiss = { effortPickerTarget = null }
+                onDismiss = {
+                    dismissKeyboard()
+                    effortPickerTarget = null
+                }
             )
+        }
+    }
+
+    overloadDialogTarget?.let { (exIdx, requestedSetIdx) ->
+        val targetEx = draft.exercises.getOrNull(exIdx)
+        if (targetEx != null) {
+            val resolvedSetIdx = requestedSetIdx
+                .takeIf { it in targetEx.sets.indices }
+                ?: targetEx.sets.indexOfFirst { !it.completed }.takeIf { it >= 0 }
+                ?: 0
+            val targetSet = targetEx.sets.getOrNull(resolvedSetIdx)
+            val suggestion = targetEx.setSuggestions.getOrNull(resolvedSetIdx)
+            OverloadTargetRationaleDialog(
+                exercise = targetEx,
+                setIndex = resolvedSetIdx,
+                isSetCompleted = targetSet?.completed == true,
+                suggestion = suggestion,
+                recoveryZone = draft.recoveryZone,
+                recoveryScore = draft.recoveryScore,
+                unitSystem = unitSystem,
+                onApplyTarget = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    onApplySetSuggestion(exIdx, resolvedSetIdx)
+                    appliedTargetEvent = Triple(exIdx, resolvedSetIdx, (appliedTargetEvent?.third ?: 0) + 1)
+                    overloadDialogTarget = null
+                },
+                onDismiss = { overloadDialogTarget = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkoutReadinessOverloadStrip(
+    recoveryZone: RecoveryZone,
+    recoveryScore: Int?,
+    aiBoostApplied: Boolean,
+    aiSessionHeadline: String,
+    aiBoostLoading: Boolean,
+    aiBoostError: String?,
+    canUseAiBoost: Boolean,
+    aiBoostRemaining: Int,
+    isDemoMode: Boolean,
+    onRequestAiBoost: () -> Unit,
+    onResetAiBoost: () -> Unit,
+    onDismissError: () -> Unit
+) {
+    val ext = LocalScienceLiftColors.current
+    val zoneDotColor = when (recoveryZone) {
+        RecoveryZone.GREEN -> ext.emerald
+        RecoveryZone.YELLOW -> ext.effortModerate
+        RecoveryZone.RED -> MaterialTheme.colorScheme.error
+        RecoveryZone.UNAVAILABLE -> MaterialTheme.colorScheme.primary
+    }
+    val zoneText = when (recoveryZone) {
+        RecoveryZone.UNAVAILABLE -> "Double Progression"
+        else -> if (recoveryScore != null) {
+            "${recoveryZone.label} • $recoveryScore%"
+        } else {
+            recoveryZone.label
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Left: Wearable Recovery Zone / Progression Mode Pill
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, ext.cardBorder),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .testTag("workout_recovery_zone_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(zoneDotColor)
+                    )
+                    Text(
+                        text = zoneText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            // Right: On-Demand AI Adjust Trigger or Reset Toggle
+            Surface(
+                color = if (aiBoostApplied) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (aiBoostApplied || (!isDemoMode && canUseAiBoost)) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    } else {
+                        ext.cardBorder
+                    }
+                ),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(enabled = !aiBoostLoading) {
+                        if (aiBoostApplied) onResetAiBoost() else onRequestAiBoost()
+                    }
+                    .testTag("ai_adjust_workout_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    when {
+                        aiBoostLoading -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.8.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Tuning...",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        aiBoostApplied -> {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "AI Tuned",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reset to standard targets",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "AI Adjust",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (aiBoostApplied && aiSessionHeadline.isNotBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = aiSessionHeadline,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (!aiBoostError.isNullOrBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = aiBoostError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismissError,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss AI Adjust error",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -585,10 +961,13 @@ private fun ActiveExerciseAccordionCard(
     exerciseIndex: Int,
     exercise: LoggedExerciseDraft,
     unitSystem: UnitSystem,
+    isBackdated: Boolean,
+    appliedTargetEvent: Triple<Int, Int, Int>?,
     onToggleExpand: () -> Unit,
     onUpdateNotes: (String) -> Unit,
     onUpdateSet: (Int, Double, Int) -> Unit,
     onEffortCheckClick: (Int) -> Unit,
+    onInspectOverload: (Int) -> Unit,
     onAddSet: () -> Unit,
     onToggleWarmupExpand: () -> Unit,
     onAddWarmupSet: () -> Unit,
@@ -609,7 +988,7 @@ private fun ActiveExerciseAccordionCard(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             // Card Header (tap thumbnail or blue title for Form Guide; tap chevron to expand/collapse)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -688,6 +1067,52 @@ private fun ActiveExerciseAccordionCard(
                                     Icon(Icons.Default.EmojiEvents, null, tint = ext.prGold, modifier = Modifier.size(12.dp))
                                     Text("PR", style = MaterialTheme.typography.labelSmall, color = ext.prGold)
                                 }
+                            }
+                        }
+                    }
+                    if (!isBackdated && !exercise.allDone && exercise.overloadSummaryHint.isNotBlank()) {
+                        Spacer(Modifier.height(5.dp))
+                        val isAiSource = exercise.overloadSource == ProgressionSource.AI_BOOST
+                        val firstOpenIdx = exercise.sets.indexOfFirst { !it.completed }.coerceAtLeast(0)
+                        Surface(
+                            color = if (isAiSource) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isAiSource) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.26f)
+                                }
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onInspectOverload(firstOpenIdx) }
+                                .testTag("exercise_overload_hint_${exercise.exerciseId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isAiSource) Icons.Default.AutoAwesome else Icons.AutoMirrored.Filled.TrendingUp,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = exercise.overloadSummaryHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -777,14 +1202,16 @@ private fun ActiveExerciseAccordionCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("SET", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
-                        Text("PREVIOUS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                        Text(unitSystem.suffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(68.dp), textAlign = TextAlign.Center)
-                        Text("REPS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(58.dp), textAlign = TextAlign.Center)
-                        Text("EFFORT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(52.dp), textAlign = TextAlign.Center)
+                        Text("SET", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(28.dp), textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                        Text("PREVIOUS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                        Text(unitSystem.suffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(70.dp), textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                        Spacer(Modifier.width(4.dp))
+                        Text("REPS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(62.dp), textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                        Spacer(Modifier.width(2.dp))
+                        Text("EFFORT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(50.dp), textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
                     }
 
                     Spacer(Modifier.height(4.dp))
@@ -793,6 +1220,7 @@ private fun ActiveExerciseAccordionCard(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         exercise.sets.forEachIndexed { setIdx, set ->
                             val prev = exercise.previousSets.getOrNull(setIdx)
+                            val suggestion = exercise.setSuggestions.getOrNull(setIdx)
                             val effort = EffortLevel.safeValueOf(set.effortLevel)
                             val effortColor = colorForEffort(effort)
                             val rowBg = if (set.completed) ext.emerald.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
@@ -811,9 +1239,12 @@ private fun ActiveExerciseAccordionCard(
                                 mutableStateOf(if (set.reps > 0) set.reps.toString() else "")
                             }
 
-                            // When completing a set via the Rate Effort popup auto-accepts placeholder values,
-                            // sync the visible text so it switches from dimmed placeholder to logged value.
-                            LaunchedEffect(set.completed, set.weightLbs, set.reps, unitSystem) {
+                            // Sync visible inputs when completing a set auto-accepts placeholder values,
+                            // or when the athlete taps "Apply Target" specifically for this set.
+                            val isAppliedTargetForThisSet = appliedTargetEvent?.first == exerciseIndex &&
+                                appliedTargetEvent.second == setIdx
+                            val appliedNonceForThisSet = if (isAppliedTargetForThisSet) appliedTargetEvent?.third ?: 0 else 0
+                            LaunchedEffect(set.completed, appliedNonceForThisSet, unitSystem) {
                                 if (set.completed) {
                                     if (weightText.isEmpty() && set.weightLbs > 0.0) {
                                         weightText = unitSystem.formatWeight(set.weightLbs)
@@ -821,8 +1252,17 @@ private fun ActiveExerciseAccordionCard(
                                     if (repsText.isEmpty() && set.reps > 0) {
                                         repsText = set.reps.toString()
                                     }
+                                } else if (appliedNonceForThisSet > 0) {
+                                    if (set.weightLbs > 0.0) {
+                                        weightText = unitSystem.formatWeight(set.weightLbs)
+                                    }
+                                    if (set.reps > 0) {
+                                        repsText = set.reps.toString()
+                                    }
                                 }
                             }
+
+                            val showArrows = !isBackdated && !set.completed && suggestion != null && suggestion.hasGuidance
 
                             Surface(
                                 color = rowBg,
@@ -837,7 +1277,7 @@ private fun ActiveExerciseAccordionCard(
                                 ) {
                                     // SET Number or Gold PR Trophy
                                     Box(
-                                        modifier = Modifier.width(34.dp),
+                                        modifier = Modifier.width(28.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (set.hitPr) {
@@ -875,7 +1315,10 @@ private fun ActiveExerciseAccordionCard(
                                             Text(
                                                 text = "${unitSystem.formatWeight(prev.weightLbs)} × ${prev.reps}",
                                                 style = MonoMetricSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Box(
@@ -889,40 +1332,67 @@ private fun ActiveExerciseAccordionCard(
                                         }
                                     }
 
-                                    // WEIGHT input box (shows dimmed placeholder until typed or confirmed)
-                                    CompactMetricInput(
-                                        value = weightText,
-                                        placeholder = weightPlaceholder,
-                                        onValueChange = { raw ->
-                                            val clean = sanitizeDecimalInput(raw, maxLength = 6)
-                                            weightText = clean
-                                            val v = clean.toDoubleOrNull() ?: 0.0
-                                            onUpdateSet(setIdx, unitSystem.toLbs(v), repsText.toIntOrNull() ?: set.reps)
-                                        },
-                                        modifier = Modifier.width(62.dp)
-                                    )
+                                    // WEIGHT input + trailing progressive overload directional arrow
+                                    Row(
+                                        modifier = Modifier.width(70.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        CompactMetricInput(
+                                            value = weightText,
+                                            placeholder = weightPlaceholder,
+                                            onValueChange = { raw ->
+                                                val clean = sanitizeDecimalInput(raw, maxLength = 6)
+                                                weightText = clean
+                                                val v = clean.toDoubleOrNull() ?: 0.0
+                                                onUpdateSet(setIdx, unitSystem.toLbs(v), repsText.toIntOrNull() ?: set.reps)
+                                            },
+                                            modifier = Modifier.width(54.dp)
+                                        )
+                                        ProgressionDirectionArrowSlot(
+                                            direction = if (showArrows) suggestion!!.weightDirection else ProgressionDirection.NONE,
+                                            isRepResetAfterLoadJump = false,
+                                            onClick = { onInspectOverload(setIdx) },
+                                            testTag = "weight_arrow_${exercise.exerciseId}_${set.setNumber}"
+                                        )
+                                    }
 
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(4.dp))
 
-                                    // REPS input box (shows dimmed placeholder until typed or confirmed)
-                                    CompactMetricInput(
-                                        value = repsText,
-                                        placeholder = repsPlaceholder,
-                                        onValueChange = { raw ->
-                                            val clean = raw.filter { it.isDigit() }.take(3)
-                                            repsText = clean
-                                            val r = clean.toIntOrNull() ?: 0
-                                            onUpdateSet(setIdx, unitSystem.toLbs(weightText.toDoubleOrNull() ?: 0.0), r)
-                                        },
-                                        modifier = Modifier.width(52.dp)
-                                    )
+                                    // REPS input + trailing progressive overload directional arrow
+                                    Row(
+                                        modifier = Modifier.width(62.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        CompactMetricInput(
+                                            value = repsText,
+                                            placeholder = repsPlaceholder,
+                                            onValueChange = { raw ->
+                                                val clean = raw.filter { it.isDigit() }.take(3)
+                                                repsText = clean
+                                                val r = clean.toIntOrNull() ?: 0
+                                                onUpdateSet(setIdx, unitSystem.toLbs(weightText.toDoubleOrNull() ?: 0.0), r)
+                                            },
+                                            modifier = Modifier.width(46.dp)
+                                        )
+                                        val isRepReset = suggestion != null &&
+                                            (suggestion.weightDirection == ProgressionDirection.INCREASE_STRONG ||
+                                                suggestion.weightDirection == ProgressionDirection.INCREASE_MILD)
+                                        ProgressionDirectionArrowSlot(
+                                            direction = if (showArrows) suggestion!!.repsDirection else ProgressionDirection.NONE,
+                                            isRepResetAfterLoadJump = isRepReset,
+                                            onClick = { onInspectOverload(setIdx) },
+                                            testTag = "reps_arrow_${exercise.exerciseId}_${set.setNumber}"
+                                        )
+                                    }
 
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(2.dp))
 
                                     // EFFORT Circle (tap to open Rate Effort Level popup!)
                                     Box(
                                         modifier = Modifier
-                                            .width(48.dp)
+                                            .width(50.dp)
                                             .height(48.dp)
                                             .clip(CircleShape)
                                             .clickable { onEffortCheckClick(setIdx) }
@@ -981,7 +1451,7 @@ private fun ActiveExerciseAccordionCard(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(48.dp)
                                 .clickable { onStartRest() }
                         ) {
                             Row(
@@ -993,7 +1463,10 @@ private fun ActiveExerciseAccordionCard(
                                 Text(
                                     text = "Rest: ${formatDurationTimer(exercise.restSeconds)}",
                                     style = MonoMetricSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1003,7 +1476,7 @@ private fun ActiveExerciseAccordionCard(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(48.dp)
                                 .clickable { onAddSet() }
                         ) {
                             Row(
@@ -1012,7 +1485,13 @@ private fun ActiveExerciseAccordionCard(
                             ) {
                                 Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Add Set", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Add Set",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -1045,6 +1524,8 @@ internal fun CompactMetricInput(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScienceLiftColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, ext.cardBorder),
@@ -1056,7 +1537,16 @@ internal fun CompactMetricInput(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                    }
+                ),
                 textStyle = MonoMetricSmall.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
@@ -1084,7 +1574,7 @@ internal fun CompactMetricInput(
 }
 
 @Composable
-private fun RateEffortLevelDialog(
+internal fun RateEffortLevelDialog(
     isAlreadyCompleted: Boolean,
     selectedEffort: EffortLevel?,
     onSelectEffort: (EffortLevel) -> Unit,
@@ -1290,4 +1780,290 @@ private fun EffortOptionCard(
             }
         }
     }
+}
+
+@Composable
+private fun ProgressionDirectionArrowSlot(
+    direction: ProgressionDirection,
+    isRepResetAfterLoadJump: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val ext = LocalScienceLiftColors.current
+    Box(
+        modifier = Modifier
+            .width(16.dp)
+            .height(38.dp)
+            .then(
+                if (direction != ProgressionDirection.NONE) {
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onClick)
+                        .testTag(testTag)
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedVisibility(
+            visible = direction != ProgressionDirection.NONE,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            when (direction) {
+                ProgressionDirection.INCREASE_STRONG -> {
+                    AnimatedChevronWave(
+                        pointingUp = true,
+                        strong = true,
+                        tint = MaterialTheme.colorScheme.primary,
+                        contentDescription = "Strong increase recommended"
+                    )
+                }
+                ProgressionDirection.INCREASE_MILD -> {
+                    AnimatedChevronWave(
+                        pointingUp = true,
+                        strong = false,
+                        tint = MaterialTheme.colorScheme.primary,
+                        contentDescription = "Mild increase recommended"
+                    )
+                }
+                ProgressionDirection.DECREASE -> {
+                    AnimatedChevronWave(
+                        pointingUp = false,
+                        strong = false,
+                        tint = if (isRepResetAfterLoadJump) MaterialTheme.colorScheme.primary else ext.effortModerate,
+                        contentDescription = if (isRepResetAfterLoadJump) {
+                            "Reset reps after load jump"
+                        } else {
+                            "Reduce load for recovery"
+                        }
+                    )
+                }
+                ProgressionDirection.HOLD -> {
+                    Icon(
+                        imageVector = Icons.Default.DragHandle,
+                        contentDescription = "Hold steady",
+                        tint = ext.effortModerate,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                ProgressionDirection.NONE -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedChevronWave(
+    pointingUp: Boolean,
+    strong: Boolean,
+    tint: Color,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "progression_chevron_wave")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (strong) 1200 else 1450,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "chevron_wave_phase"
+    )
+    val highlightColor = lerp(tint, Color.White, 0.34f)
+    val chevronPath = remember { Path() }
+
+    Canvas(
+        modifier = modifier
+            .size(width = 16.dp, height = 22.dp)
+            .semantics { this.contentDescription = contentDescription }
+    ) {
+        val chevronHalfWidth = 4.4.dp.toPx()
+        val chevronPeak = 3.4.dp.toPx()
+        val pitch = 4.5.dp.toPx()
+        val strokeWidth = if (strong) 2.15.dp.toPx() else 1.95.dp.toPx()
+        val centerX = size.width / 2f
+        val centerY = size.height / 2f
+        val stroke = Stroke(
+            width = strokeWidth,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+
+        val baseOffsetFromCenter = 1.5f
+        for (i in 0..2) {
+            val pos = i + phase
+            val alpha = when {
+                pos < 0.75f -> (pos / 0.75f).coerceIn(0f, 1f)
+                pos <= 2.0f -> 1f
+                else -> ((3.0f - pos) / 1.0f).coerceIn(0f, 1f)
+            }
+            if (alpha <= 0.02f) continue
+
+            val leadBlend = if (pos > 1.7f) ((pos - 1.7f) / 1.3f).coerceIn(0f, 1f) else 0f
+            val baseColor = lerp(tint, highlightColor, leadBlend)
+            val intensity = if (!strong && pos < 1.15f) 0.84f else 1f
+            val chevronColor = baseColor.copy(alpha = (alpha * intensity).coerceIn(0f, 1f))
+
+            val relativeStep = pos - baseOffsetFromCenter
+            val apexY = if (pointingUp) {
+                centerY - relativeStep * pitch - chevronPeak * 0.45f
+            } else {
+                centerY + relativeStep * pitch + chevronPeak * 0.45f
+            }
+            val wingY = if (pointingUp) apexY + chevronPeak else apexY - chevronPeak
+
+            chevronPath.reset()
+            chevronPath.moveTo(centerX - chevronHalfWidth, wingY)
+            chevronPath.lineTo(centerX, apexY)
+            chevronPath.lineTo(centerX + chevronHalfWidth, wingY)
+            drawPath(path = chevronPath, color = chevronColor, style = stroke)
+        }
+    }
+}
+
+@Composable
+private fun OverloadTargetRationaleDialog(
+    exercise: LoggedExerciseDraft,
+    setIndex: Int,
+    isSetCompleted: Boolean,
+    suggestion: SetProgressionSuggestion?,
+    recoveryZone: RecoveryZone,
+    recoveryScore: Int?,
+    unitSystem: UnitSystem,
+    onApplyTarget: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalScienceLiftColors.current
+    val isAi = (suggestion?.source ?: exercise.overloadSource) == ProgressionSource.AI_BOOST
+    val canApply = !isSetCompleted && suggestion != null &&
+        (suggestion.suggestedWeightLbs > 0.0 || suggestion.suggestedReps > 0)
+    val targetLine = if (suggestion != null && (suggestion.suggestedWeightLbs > 0.0 || suggestion.suggestedReps > 0)) {
+        val wStr = if (suggestion.suggestedWeightLbs > 0.0) {
+            "${unitSystem.formatWeight(suggestion.suggestedWeightLbs)} ${unitSystem.suffix.lowercase(java.util.Locale.US)}"
+        } else {
+            "Bodyweight"
+        }
+        val rStr = if (suggestion.suggestedReps > 0) "${suggestion.suggestedReps} reps" else exercise.targetRepRange
+        "$wStr × $rStr"
+    } else {
+        exercise.overloadSummaryHint.ifBlank { exercise.targetRepRange }
+    }
+    val reasonText = suggestion?.reason?.takeIf { it.isNotBlank() }
+        ?: exercise.overloadRationale.ifBlank {
+            "Progress steadily inside your ${exercise.targetMinReps}–${exercise.targetMaxReps} rep range."
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = if (isAi) Icons.Default.AutoAwesome else Icons.AutoMirrored.Filled.TrendingUp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Column {
+                Text(
+                    text = exercise.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(2.dp))
+                val sourceLabel = if (isAi) "Gemini AI Adjust" else "Double Progression"
+                val recSuffix = if (recoveryZone != RecoveryZone.UNAVAILABLE && recoveryScore != null) {
+                    " • ${recoveryZone.label} ($recoveryScore%)"
+                } else ""
+                Text(
+                    text = "$sourceLabel$recSuffix",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SET ${setIndex + 1} TARGET",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = targetLine,
+                                style = MonoMetricMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (!suggestion?.deltaLabel.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = suggestion!!.deltaLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = reasonText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (isSetCompleted) {
+                    Text(
+                        text = "Set ${setIndex + 1} is already logged.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.emerald
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (canApply) {
+                Button(
+                    onClick = onApplyTarget,
+                    modifier = Modifier.testTag("apply_overload_target_button")
+                ) {
+                    Text("Apply to Set ${setIndex + 1}")
+                }
+            } else {
+                Button(onClick = onDismiss) {
+                    Text("Got It")
+                }
+            }
+        },
+        dismissButton = {
+            if (canApply) {
+                TextButton(onClick = onDismiss) {
+                    Text("Dismiss")
+                }
+            }
+        }
+    )
 }
