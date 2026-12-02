@@ -10,6 +10,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -268,35 +270,56 @@ fun ProfileSettingsScreen(
             item {
                 SettingsSectionCard(title = "Appearance & Units", icon = Icons.Default.Palette) {
                     Text("Theme Mode", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         ThemeMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = themeMode == mode,
                                 onClick = { onSetThemeMode(mode) },
-                                label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                                label = {
+                                    Text(
+                                        text = mode.name.lowercase().replaceFirstChar { it.uppercase() },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
                                 modifier = Modifier.testTag("theme_chip_${mode.name.lowercase()}")
                             )
                         }
                     }
                     HorizontalDivider(color = ext.cardBorder)
                     Text("Weight Units", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         UnitSystem.entries.forEach { u ->
                             FilterChip(
                                 selected = unitSystem == u,
                                 onClick = { onUpdateUnit(u) },
-                                label = { Text(u.suffix) }
+                                label = { Text(u.suffix, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
                     HorizontalDivider(color = ext.cardBorder)
                     Text("Fitness Goal", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         FitnessGoal.entries.forEach { g ->
                             FilterChip(
                                 selected = currentGoal == g,
                                 onClick = { onUpdateGoal(g) },
-                                label = { Text(g.label) }
+                                label = { Text(g.label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -825,16 +848,21 @@ private fun ManageExerciseLibraryDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     FilterChip(
                         selected = !onlyCustom,
                         onClick = { onlyCustom = false },
-                        label = { Text("All (${exercises.size})") }
+                        label = { Text("All (${exercises.size})", maxLines = 1, softWrap = false) }
                     )
                     FilterChip(
                         selected = onlyCustom,
                         onClick = { onlyCustom = true },
-                        label = { Text("Custom (${exercises.count { it.custom }})") }
+                        label = { Text("Custom (${exercises.count { it.custom }})", maxLines = 1, softWrap = false) }
                     )
                 }
                 if (filtered.isEmpty()) {

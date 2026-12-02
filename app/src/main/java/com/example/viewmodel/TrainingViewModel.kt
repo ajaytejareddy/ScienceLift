@@ -304,13 +304,17 @@ class TrainingViewModel(
         if (uid.isBlank()) return
         val restored = ActiveWorkoutDraftStore.restore(getApplication(), uid) ?: return
         _activeDraft.value = restored
-        startElapsedClock()
-        if (restored.restTimerRemainingSec > 0 && restored.restTimerEndWallClockMs > System.currentTimeMillis()) {
-            startRestTimer(
-                seconds = restored.restTimerRemainingSec,
-                exerciseName = restored.restTimerExerciseName,
-                scheduleAlarm = true
-            )
+        if (!restored.isBackdated) {
+            startElapsedClock()
+            if (restored.restTimerRemainingSec > 0 && restored.restTimerEndWallClockMs > System.currentTimeMillis()) {
+                startRestTimer(
+                    seconds = restored.restTimerRemainingSec,
+                    exerciseName = restored.restTimerExerciseName,
+                    scheduleAlarm = true
+                )
+            }
+        } else {
+            elapsedJob?.cancel()
         }
     }
 
@@ -753,7 +757,11 @@ class TrainingViewModel(
         )
         _activeDraft.value = newDraft
         persistDraftSnapshot(newDraft)
-        startElapsedClock()
+        if (newDraft.isBackdated) {
+            elapsedJob?.cancel()
+        } else {
+            startElapsedClock()
+        }
     }
 
     private fun startElapsedClock() {
@@ -853,7 +861,7 @@ class TrainingViewModel(
             )
         }
 
-        if (!wasAlreadyCompleted) {
+        if (!wasAlreadyCompleted && _activeDraft.value?.isBackdated != true) {
             startRestTimer(ex.restSeconds, ex.name)
         }
     }
@@ -1026,7 +1034,7 @@ class TrainingViewModel(
         }
 
         val warmupTimerLabel = "${targetEx.name} (Warm-up)"
-        if (becomingCompleted) {
+        if (becomingCompleted && _activeDraft.value?.isBackdated != true) {
             startRestTimer(seconds = 30, exerciseName = warmupTimerLabel)
         } else if (
             (_activeDraft.value?.restTimerRemainingSec ?: 0) > 0 &&
@@ -1218,7 +1226,7 @@ class TrainingViewModel(
             weekKey = resolvedWeekKey,
             title = draft.title,
             focusSubtitle = draft.focusSubtitle,
-            durationSeconds = draft.elapsedSeconds.coerceAtLeast(60),
+            durationSeconds = if (draft.isBackdated) 0 else draft.elapsedSeconds.coerceAtLeast(60),
             totalVolumeLbs = totalVol,
             prCount = prCount,
             activityType = ActivityType.STRENGTH.name,
@@ -1305,6 +1313,7 @@ class TrainingViewModel(
         session: WorkoutSession,
         startedAtMillis: Long? = null
     ): Boolean {
+        if (session.durationSeconds <= 0) return false
         if (!healthConnectAutoWrite.value) return false
         if (healthConnect.getAvailability() != HealthConnectAvailability.AVAILABLE) return false
         val writeRes = healthConnect.writeWorkoutSession(session, startedAtMillis)

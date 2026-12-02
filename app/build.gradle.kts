@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.sciencelift.kxpvqr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 18
-    versionName = "1.4.5"
+    versionCode = 19
+    versionName = "1.4.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -43,12 +43,16 @@ object ExportService {
         sb.appendLine("date_iso,week_key,workout_title,focus,activity_type,duration_min,exercise,muscle_group,set_type,set_number,weight_${unitSystem.suffix.lowercase()},reps,effort,est_1rm_${unitSystem.suffix.lowercase()},is_pr,notes")
         sessions.forEach { s ->
             val dateStr = s.createdAt?.toDate()?.let { isoFormat.format(it) } ?: isoFormat.format(Date())
-            val durationMin = (s.durationSeconds / 60).coerceAtLeast(1)
+            val durationMin = if (s.durationSeconds > 0) {
+                (s.durationSeconds / 60).coerceAtLeast(1).toString()
+            } else {
+                ""
+            }
             if (s.exercises.isEmpty()) {
                 sb.appendLine(
                     listOf(
                         dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
-                        durationMin.toString(), "", "", "", "0", "0", "0", "", "0", "false", s.notes.orEmpty()
+                        durationMin, "", "", "", "0", "0", "0", "", "0", "false", s.notes.orEmpty()
                     ).joinToString(",") { csvEscape(it) }
                 )
             } else {
@@ -58,7 +62,7 @@ object ExportService {
                         sb.appendLine(
                             listOf(
                                 dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
-                                durationMin.toString(), ex.name, ex.primaryMuscle, "warmup",
+                                durationMin, ex.name, ex.primaryMuscle, "warmup",
                                 set.setNumber.toString(), weightDisplay, set.reps.toString(),
                                 "WARMUP", "0", "false", ex.notes
                             ).joinToString(",") { csvEscape(it) }
@@ -70,7 +74,7 @@ object ExportService {
                         sb.appendLine(
                             listOf(
                                 dateStr, s.weekKey, s.title, s.focusSubtitle, s.activityType,
-                                durationMin.toString(), ex.name, ex.primaryMuscle, "working",
+                                durationMin, ex.name, ex.primaryMuscle, "working",
                                 set.setNumber.toString(), weightDisplay, set.reps.toString(),
                                 set.effortLevel, oneRmDisplay, set.hitPr.toString(), ex.notes
                             ).joinToString(",") { csvEscape(it) }

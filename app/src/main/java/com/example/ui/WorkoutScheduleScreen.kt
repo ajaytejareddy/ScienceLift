@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -1297,6 +1299,7 @@ private fun ProgramSwitcherDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateCustomRoutineDialog(
     onCreate: (String, FitnessGoal, List<DayTemplate>) -> Unit,
@@ -1310,21 +1313,38 @@ private fun CreateCustomRoutineDialog(
         onDismissRequest = onDismiss,
         title = { Text("New Custom Routine", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Routine Name (e.g. Hypertrophy PPL)") },
+                    label = { Text("Routine Name") },
+                    placeholder = { Text("e.g. Hypertrophy PPL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Fitness Goal", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     FitnessGoal.entries.forEach { g ->
                         FilterChip(
                             selected = selectedGoal == g,
                             onClick = { selectedGoal = g },
-                            label = { Text(g.label, style = MaterialTheme.typography.labelSmall) }
+                            label = {
+                                Text(
+                                    text = g.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         )
                     }
                 }
@@ -1349,6 +1369,8 @@ private fun CreateCustomRoutineDialog(
                                 Text(
                                     text = d.take(2),
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -1499,12 +1521,17 @@ private fun LogRestActivityDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf(ActivityType.CARDIO, ActivityType.MOBILITY).forEach { act ->
                         FilterChip(
                             selected = type == act,
                             onClick = { type = act },
-                            label = { Text(act.label) }
+                            label = { Text(act.label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }

@@ -148,7 +148,7 @@ class SocialViewModel(
                 workoutTitle = session.title,
                 caption = caption.ifBlank { "Completed ${session.title} — ${session.prCount} PRs logged!" },
                 totalVolumeLbs = session.totalVolumeLbs,
-                durationMinutes = (session.durationSeconds / 60).coerceAtLeast(1),
+                durationMinutes = if (session.durationSeconds > 0) (session.durationSeconds / 60).coerceAtLeast(1) else 0,
                 prCount = session.prCount,
                 muscleTags = muscles,
                 visibility = visibility,

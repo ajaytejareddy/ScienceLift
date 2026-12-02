@@ -4,6 +4,13 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.4.6] - Clean Historical Logs, Inverted Row & Responsive Layout Polish
+
+### Improved & Fixed
+- **No Fake Duration on Historical Workout Logs:** Backdated past-week workouts no longer run the live session timer or trigger rest countdowns, save with no duration recorded, and omit Duration across the Workout Complete screen, Workout History, shared cards, CSV export, and Health Connect sync.
+- **Inverted Row Restored:** Replaced Machine Assisted Pull-Ups with **Inverted Row** (with its Built With Science form guide video) across the starter programs and catalog, with automatic account migration for existing users.
+- **Responsive Chip & Navigation Bar Fixes:** Updated chip groups in **New Custom Routine**, Settings, Recovery Activity, and Share dialogs to use wrapping `FlowRow` layouts with single-line labels so chips like `Strength` never break vertically on narrower screens or larger font sizes. Shortened the first bottom tab label to **Home** with single-line overflow protection so bottom navigation labels never wrap onto two lines.
+
 ## [1.4.5] - Workout Complete Redesign, Stronger Rest Alerts & Status Bar Icon
 
 ### Added & Improved

@@ -122,6 +122,8 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
                     )
                 }
                 batch.commit().await()
+            } else {
+                migrateLegacyAssistedPullupsToInvertedRow(uid)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -129,6 +131,48 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, userPath)
             Result.failure(e)
+        }
+    }
+
+    /**
+     * One-time idempotent migration for existing accounts so Pull Day / Upper Strength
+     * and the exercise catalog use Inverted Row (with its BWS Inverted Row video)
+     * instead of Machine Assisted Pull-Ups.
+     */
+    private suspend fun migrateLegacyAssistedPullupsToInvertedRow(uid: String) {
+        try {
+            val userRef = db.collection("users").document(uid)
+            val programsSnap = userRef.collection("programs").get().await()
+            programsSnap.documents.forEach { doc ->
+                val prog = doc.toObject(WorkoutProgram::class.java) ?: return@forEach
+                val migrated = StarterCatalog.migrateAssistedPullupProgram(prog) ?: return@forEach
+                doc.reference.update(
+                    mapOf(
+                        "days" to migrated.days.take(7).map { dayToMap(it) },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val assistedDocRef = userRef.collection("exercises").document("ex_assisted_pullup")
+            val assistedSnap = assistedDocRef.get().await()
+            if (assistedSnap.exists() && assistedSnap.getBoolean("custom") != true) {
+                assistedDocRef.delete().await()
+            }
+
+            val invertedDocRef = userRef.collection("exercises").document("ex_inverted_row")
+            val invertedSnap = invertedDocRef.get().await()
+            if (!invertedSnap.exists()) {
+                val invertedDef = StarterCatalog.defaultExercises(uid)
+                    .firstOrNull { it.id == "ex_inverted_row" }
+                if (invertedDef != null) {
+                    invertedDocRef.set(exerciseToCreateMap(uid, invertedDef)).await()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-blocking best-effort migration; retries cleanly on next online launch
         }
     }
 

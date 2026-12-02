@@ -119,7 +119,9 @@ fun ExerciseFormGuideScreen(
     var showEditVideoDialog by remember(exercise.id) { mutableStateOf(false) }
 
     val effectiveUrl = remember(exercise.id, exercise.name, exercise.youtubeUrl) {
-        if (exercise.youtubeUrl.isBlank() || StarterCatalog.isLegacyMismatchedPlaylistUrl(exercise.youtubeUrl)) {
+        if (exercise.youtubeUrl.isBlank() ||
+            StarterCatalog.isLegacyMismatchedUrl(exercise.id, exercise.name, exercise.youtubeUrl)
+        ) {
             StarterCatalog.defaultYoutubeUrlFor(exercise.id, exercise.name)
         } else {
             exercise.youtubeUrl

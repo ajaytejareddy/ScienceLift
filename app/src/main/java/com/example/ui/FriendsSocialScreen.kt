@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -530,17 +532,39 @@ fun FriendsSocialScreen(
             title = { Text("Share to Feed") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         if (latestWorkout != null) {
-                            FilterChip(selected = !shareRoutine, onClick = { shareRoutine = false }, label = { Text("Latest Workout") })
+                            FilterChip(
+                                selected = !shareRoutine,
+                                onClick = { shareRoutine = false },
+                                label = { Text("Latest Workout", maxLines = 1, softWrap = false) }
+                            )
                         }
                         if (activeProgram != null) {
-                            FilterChip(selected = shareRoutine, onClick = { shareRoutine = true }, label = { Text("My Routine") })
+                            FilterChip(
+                                selected = shareRoutine,
+                                onClick = { shareRoutine = true },
+                                label = { Text("My Routine", maxLines = 1, softWrap = false) }
+                            )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         SocialVisibility.entries.forEach { vis ->
-                            FilterChip(selected = visibility == vis, onClick = { visibility = vis }, label = { Text(vis.label) })
+                            FilterChip(
+                                selected = visibility == vis,
+                                onClick = { visibility = vis },
+                                label = { Text(vis.label, maxLines = 1, softWrap = false) }
+                            )
                         }
                     }
                     OutlinedTextField(

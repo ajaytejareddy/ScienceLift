@@ -6,6 +6,7 @@ import com.example.data.AppAccessAndUpdatePolicy
 import com.example.data.ClientAppConfig
 import com.example.data.DayTemplate
 import com.example.data.EffortLevel
+import com.example.data.ExercisePrescription
 import com.example.data.ExportService
 import com.example.data.FitnessGoal
 import com.example.data.HealthMetricsSnapshot
@@ -289,7 +290,7 @@ class CoreLogicUnitTest {
     @Test
     fun `every starter exercise has accurate form guide steps and dedicated anatomy badges`() {
         val defaults = StarterCatalog.defaultExercises("test_uid")
-        assertTrue(defaults.size >= 29)
+        assertTrue(defaults.size >= 28)
 
         defaults.forEach { exercise ->
             val guide = StarterCatalog.formGuideFor(exercise)
@@ -346,6 +347,48 @@ class CoreLogicUnitTest {
         // Custom user coaching notes override built-in proTip while legacy short default notes upgrade cleanly
         val customNoteExercise = incline.copy(notes = "Keep wrists stacked directly over elbows")
         assertEquals("Keep wrists stacked directly over elbows", StarterCatalog.formGuideFor(customNoteExercise).proTip)
+
+        // Inverted Row replaces Machine Assisted Pull-Ups across starter catalog and programs
+        assertTrue("Starter catalog must include Inverted Row", defaults.any { it.id == "ex_inverted_row" && it.name == "Inverted Row" })
+        assertFalse("Starter catalog must not include Machine Assisted Pull-Ups", defaults.any { it.id == "ex_assisted_pullup" })
+        val invertedRowUrl = StarterCatalog.defaultYoutubeUrlFor("ex_inverted_row", "Inverted Row")
+        assertTrue("Inverted Row should keep its BWS video", invertedRowUrl.contains("SyMSay4zrsA"))
+        assertTrue(
+            "Legacy assisted pull-up lookup falls back cleanly to Inverted Row video",
+            StarterCatalog.defaultYoutubeUrlFor("ex_assisted_pullup", "Machine Assisted Pull-Ups").contains("SyMSay4zrsA")
+        )
+        val ulpplPullDay = StarterCatalog.fiveDayUlpplProgram("test_uid").days.first { it.dayKey == "FRI" }
+        assertTrue("Pull day should prescribe Inverted Row", ulpplPullDay.exercises.any { it.exerciseId == "ex_inverted_row" && it.name == "Inverted Row" })
+        assertFalse("Pull day must not prescribe Machine Assisted Pull-Ups", ulpplPullDay.exercises.any { it.exerciseId == "ex_assisted_pullup" })
+        val strengthUpperDay = StarterCatalog.fourDayStrengthProgram("test_uid").days.first { it.dayKey == "MON" }
+        assertTrue("Upper Strength should prescribe Inverted Row", strengthUpperDay.exercises.any { it.exerciseId == "ex_inverted_row" && it.name == "Inverted Row" })
+        assertFalse("Upper Strength must not prescribe Machine Assisted Pull-Ups", strengthUpperDay.exercises.any { it.exerciseId == "ex_assisted_pullup" })
+
+        // Existing user program migration replaces ex_assisted_pullup with ex_inverted_row while preserving set/rep targets
+        val legacyProgram = WorkoutProgram(
+            id = "prog_ulppl",
+            userId = "u1",
+            name = "5-Day ULPPL",
+            days = listOf(
+                DayTemplate(
+                    dayKey = "FRI",
+                    title = "Pull",
+                    exercises = listOf(
+                        ExercisePrescription("ex_barbell_row", "Barbell Row (Lat Focused)", "Back", 3, 8, 12, false, 120, "upper"),
+                        ExercisePrescription("ex_assisted_pullup", "Machine Assisted Pull-Ups", "Back", 4, 8, 12, false, 90, "upper")
+                    )
+                )
+            )
+        )
+        val migratedProgram = StarterCatalog.migrateAssistedPullupProgram(legacyProgram)
+        assertNotNull(migratedProgram)
+        val migratedPull = migratedProgram!!.days.first().exercises
+        assertEquals(2, migratedPull.size)
+        assertEquals("ex_inverted_row", migratedPull[1].exerciseId)
+        assertEquals("Inverted Row", migratedPull[1].name)
+        assertEquals(4, migratedPull[1].targetSets)
+        assertEquals(90, migratedPull[1].restSeconds)
+        assertNull("Already migrated program should return null", StarterCatalog.migrateAssistedPullupProgram(migratedProgram))
     }
 
     @Test
@@ -840,6 +883,7 @@ class CoreLogicUnitTest {
         // Milestone badge, duration, and unit formatting
         assertEquals("1st workout complete", WorkoutCompletionFormatter.milestoneBadgeText(1))
         assertEquals("84 workouts complete", WorkoutCompletionFormatter.milestoneBadgeText(84))
+        assertEquals("", WorkoutCompletionFormatter.formatDurationLabel(0))
         assertEquals("1 minute", WorkoutCompletionFormatter.formatDurationLabel(40))
         assertEquals("112 minutes", WorkoutCompletionFormatter.formatDurationLabel(112 * 60))
         assertEquals("9,985 lbs", WorkoutCompletionFormatter.formatVolumeWithUnit(9_985.0, UnitSystem.LBS))
@@ -868,6 +912,16 @@ class CoreLogicUnitTest {
         assertTrue(shareText.contains("112 minutes"))
         assertTrue(shareText.contains("9,985 lbs"))
         assertTrue(shareText.contains("2 new PRs"))
+
+        // Backdated historical workout (durationSeconds == 0) omits duration from share text and CSV
+        val historicalShareText = WorkoutCompletionFormatter.buildExternalShareText(
+            session.copy(durationSeconds = 0),
+            UnitSystem.LBS
+        )
+        assertFalse("Historical share text must omit bogus duration", historicalShareText.contains("minute"))
+        assertTrue(historicalShareText.contains("9,985 lbs"))
+        val historicalCsv = ExportService.buildCsv(listOf(session.copy(durationSeconds = 0)), UnitSystem.LBS)
+        assertTrue("Historical CSV row should leave duration_min empty", historicalCsv.contains(",STRENGTH,,"))
 
         assertEquals(
             "Crushed Upper (9,985 lbs lifted)",

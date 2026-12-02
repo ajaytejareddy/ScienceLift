@@ -98,6 +98,7 @@ object WorkoutCompletionFormatter {
     }
 
     fun formatDurationLabel(durationSeconds: Int): String {
+        if (durationSeconds <= 0) return ""
         val mins = (durationSeconds / 60).coerceAtLeast(1)
         return if (mins == 1) "1 minute" else "${formatInteger(mins.toLong())} minutes"
     }
@@ -228,9 +229,10 @@ object WorkoutCompletionFormatter {
         unitSystem: UnitSystem
     ): String {
         val duration = formatDurationLabel(session.durationSeconds)
+        val durationPrefix = if (duration.isNotBlank()) "$duration • " else ""
         val volume = formatVolumeWithUnit(session.totalVolumeLbs, unitSystem)
         val equiv = volumeEquivalent(session.totalVolumeLbs, seedKey = session.id.ifBlank { session.title })
         val prPart = if (session.prCount > 0) " • ${session.prCount} new PR${if (session.prCount == 1) "" else "s"}" else ""
-        return "Completed ${session.title} on ScienceLift! $duration • $volume lifted (equivalent to ${equiv.headline})$prPart"
+        return "Completed ${session.title} on ScienceLift! $durationPrefix$volume lifted (equivalent to ${equiv.headline})$prPart"
     }
 }

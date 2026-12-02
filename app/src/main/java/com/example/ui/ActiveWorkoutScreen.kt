@@ -180,7 +180,7 @@ fun ActiveWorkoutScreen(
                         }
                         Text(
                             text = if (backdateHeader != null) {
-                                "PAST LOG • $backdateHeader • ${formatDurationTimer(draft.elapsedSeconds)}"
+                                "PAST LOG • $backdateHeader"
                             } else {
                                 "LIVE SESSION • ${formatDurationTimer(draft.elapsedSeconds)}"
                             },

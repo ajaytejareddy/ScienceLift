@@ -37,6 +37,67 @@ object StarterCatalog {
         return STARTER_PLAYLIST_IDS.any { trimmed.contains("list=$it") }
     }
 
+    /**
+     * Detects legacy auto-seeded playlist URLs so existing accounts automatically
+     * resolve to the corrected title-matched individual exercise videos.
+     */
+    fun isLegacyMismatchedUrl(exerciseId: String, exerciseName: String, url: String): Boolean {
+        val trimmed = url.trim()
+        if (isLegacyMismatchedPlaylistUrl(trimmed)) return true
+        // If an account still had the temporary assisted pull-up video on a migrated Inverted Row, restore Inverted Row's video
+        val isInvertedRow = exerciseId == "ex_inverted_row" ||
+            ExerciseFormGuides.normalizeName(exerciseName) == ExerciseFormGuides.normalizeName("Inverted Row")
+        return isInvertedRow && trimmed.contains("8ygapPMYK1I")
+    }
+
+    fun isAssistedPullupLegacyPrescription(exerciseId: String, exerciseName: String): Boolean {
+        if (exerciseId == "ex_assisted_pullup") return true
+        val norm = ExerciseFormGuides.normalizeName(exerciseName)
+        return norm == ExerciseFormGuides.normalizeName("Machine Assisted Pull-Ups") ||
+            norm == ExerciseFormGuides.normalizeName("Assisted Pull-Ups")
+    }
+
+    /**
+     * Migrates existing user programs that still reference legacy Machine Assisted Pull-Ups
+     * to Inverted Row (deduplicating if Inverted Row is already on that day).
+     * Returns null when no changes are needed.
+     */
+    fun migrateAssistedPullupProgram(program: WorkoutProgram): WorkoutProgram? {
+        var changed = false
+        val updatedDays = program.days.map { day ->
+            val hasLegacyAssisted = day.exercises.any {
+                isAssistedPullupLegacyPrescription(it.exerciseId, it.name)
+            }
+            if (!hasLegacyAssisted) {
+                day
+            } else {
+                changed = true
+                val alreadyHasInvertedRow = day.exercises.any {
+                    it.exerciseId == "ex_inverted_row" ||
+                        ExerciseFormGuides.normalizeName(it.name) == ExerciseFormGuides.normalizeName("Inverted Row")
+                }
+                val migratedExercises = day.exercises.mapNotNull { rx ->
+                    if (isAssistedPullupLegacyPrescription(rx.exerciseId, rx.name)) {
+                        if (alreadyHasInvertedRow) {
+                            null
+                        } else {
+                            rx.copy(
+                                exerciseId = "ex_inverted_row",
+                                name = "Inverted Row",
+                                primaryMuscle = "Back",
+                                unilateral = false
+                            )
+                        }
+                    } else {
+                        rx
+                    }
+                }
+                day.copy(exercises = migratedExercises)
+            }
+        }
+        return if (changed) program.copy(days = updatedDays) else null
+    }
+
     val ALL_MUSCLES = listOf(
         "Chest", "Back", "Shoulders", "Quadriceps",
         "Hamstrings", "Glutes", "Biceps", "Triceps", "Abs", "Calves"
@@ -84,7 +145,6 @@ object StarterCatalog {
         ExerciseDefinition("ex_kneeling_1arm_lat", uid, "Kneeling One Arm Lat Pulldown", "Back", listOf("Biceps"), "Cable", true, 90, "lats", false, "Avoid letting your elbow flare out; keep it tight to your side.", videoUrl("PkA-D-Ld4tE", PLAYLIST_PULL)),
         ExerciseDefinition("ex_barbell_row", uid, "Barbell Row (Lat Focused)", "Back", listOf("Biceps"), "Barbell", false, 120, "lats", false, "Hinge 45 degrees and pull bar toward lower ribs.", videoUrl("tS5lKXxtNvE", PLAYLIST_PULL)),
         ExerciseDefinition("ex_inverted_row", uid, "Inverted Row", "Back", listOf("Biceps", "Shoulders"), "Bodyweight", false, 120, "upper_back", false, "Keep body rigid; pull chest toward bar.", videoUrl("SyMSay4zrsA", PLAYLIST_PULL)),
-        ExerciseDefinition("ex_assisted_pullup", uid, "Machine Assisted Pull-Ups", "Back", listOf("Biceps"), "Machine", false, 120, "lats", false, "Full hang at bottom, chin cleanly over bar.", videoUrl("SyMSay4zrsA", PLAYLIST_PULL)),
         ExerciseDefinition("ex_reverse_pec_deck", uid, "Reverse Pec Deck", "Shoulders", emptyList(), "Machine", false, 90, "rear_delts", false, "Sweep arms wide to isolate rear delts.", "https://www.youtube.com/watch?v=jWOwdMdtAfk"),
         ExerciseDefinition("ex_hammer_curls", uid, "Hammer Curls", "Biceps", emptyList(), "Dumbbell", false, 90, "brachialis", false, "Neutral grip targeting brachialis and forearms.", videoUrl("OrGL-ymYREg", PLAYLIST_PULL)),
         // Lower 2 (Playlist: Lower 2(Hamstring + Glutes) — PLT08gK1pZM87eAc1fLlkwugsVgDAbz4bh)
@@ -98,9 +158,14 @@ object StarterCatalog {
 
     fun defaultYoutubeUrlFor(exerciseId: String, exerciseName: String): String {
         val defaults = defaultExercises("lookup")
+        val resolvedId = if (isAssistedPullupLegacyPrescription(exerciseId, exerciseName)) {
+            "ex_inverted_row"
+        } else {
+            exerciseId
+        }
         val normName = ExerciseFormGuides.normalizeName(exerciseName)
         return defaults.firstOrNull {
-            (exerciseId.isNotBlank() && it.id == exerciseId) ||
+            (resolvedId.isNotBlank() && it.id == resolvedId) ||
                 (normName.isNotBlank() && ExerciseFormGuides.normalizeName(it.name) == normName)
         }?.youtubeUrl.orEmpty()
     }
@@ -199,7 +264,7 @@ object StarterCatalog {
                 exercises = listOf(
                     ExercisePrescription("ex_kneeling_1arm_lat", "Kneeling One Arm Lat Pulldown", "Back", 3, 10, 15, true, 90, "upper"),
                     ExercisePrescription("ex_barbell_row", "Barbell Row (Lat Focused)", "Back", 3, 8, 12, false, 120, "upper"),
-                    ExercisePrescription("ex_assisted_pullup", "Machine Assisted Pull-Ups", "Back", 3, 6, 10, false, 120, "upper"),
+                    ExercisePrescription("ex_inverted_row", "Inverted Row", "Back", 3, 6, 10, false, 120, "upper"),
                     ExercisePrescription("ex_reverse_pec_deck", "Reverse Pec Deck", "Shoulders", 3, 10, 15, false, 90, "upper"),
                     ExercisePrescription("ex_hammer_curls", "Hammer Curls", "Biceps", 2, 8, 12, false, 90, "core")
                 )
@@ -247,7 +312,7 @@ object StarterCatalog {
                     ExercisePrescription("ex_flat_db_press", "Flat Dumbbell Press", "Chest", 4, 5, 8, false, 150, "upper"),
                     ExercisePrescription("ex_barbell_row", "Barbell Row (Lat Focused)", "Back", 4, 6, 8, false, 150, "upper"),
                     ExercisePrescription("ex_seated_db_ohp", "Seated Dumbbell Shoulder Press", "Shoulders", 3, 6, 10, false, 120, "upper"),
-                    ExercisePrescription("ex_assisted_pullup", "Machine Assisted Pull-Ups", "Back", 3, 6, 10, false, 120, "upper")
+                    ExercisePrescription("ex_inverted_row", "Inverted Row", "Back", 3, 6, 10, false, 120, "upper")
                 )
             ),
             DayTemplate("TUE", "Lower Strength", "Heavy Squat & Hinge", false,

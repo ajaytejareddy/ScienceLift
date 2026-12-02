@@ -583,16 +583,18 @@ fun WorkoutCompleteScreen(
 
                     Spacer(Modifier.height(24.dp))
 
-                    // 4 Stacked Stat Cards
+                    // Stacked Stat Cards (Duration omitted for historical logs with no timer)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CompletionStatCard(
-                            label = "Duration",
-                            value = durationText,
-                            icon = Icons.Default.Timer,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            iconBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            testTag = "complete_stat_duration"
-                        )
+                        if (durationText.isNotBlank()) {
+                            CompletionStatCard(
+                                label = "Duration",
+                                value = durationText,
+                                icon = Icons.Default.Timer,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                iconBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                testTag = "complete_stat_duration"
+                            )
+                        }
                         CompletionStatCard(
                             label = "Volume lifted",
                             value = volumeText,

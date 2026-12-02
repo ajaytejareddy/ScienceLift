@@ -29,7 +29,10 @@ data class ActiveWorkoutDraft(
     val restTimerExerciseName: String = "",
     val restTimerEndWallClockMs: Long = 0L,
     val sessionNotes: String = ""
-)
+) {
+    val isBackdated: Boolean
+        get() = scheduledDateMillis != null
+}
 
 data class LoggedExerciseDraft(
     val exerciseId: String,

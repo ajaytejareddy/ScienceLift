@@ -264,8 +264,14 @@ fun ProgressAnalyticsScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
+                                    val volumeText = "${formatCompactVolume(unitSystem.fromLbs(session.totalVolumeLbs))} ${unitSystem.suffix}"
+                                    val subtitleText = if (session.durationSeconds > 0) {
+                                        "$volumeText • ${(session.durationSeconds / 60).coerceAtLeast(1)} min"
+                                    } else {
+                                        volumeText
+                                    }
                                     Text(
-                                        text = "${formatCompactVolume(unitSystem.fromLbs(session.totalVolumeLbs))} ${unitSystem.suffix} • ${(session.durationSeconds / 60).coerceAtLeast(1)} min",
+                                        text = subtitleText,
                                         style = MonoMetricSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

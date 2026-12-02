@@ -356,22 +356,6 @@ object ExerciseFormGuides {
             legacyDefaultNotes = setOf("Keep body rigid; pull chest toward bar.")
         ),
         GuideSpec(
-            id = "ex_assisted_pullup",
-            aliases = setOf("machine assisted pull ups", "assisted pull ups", "pull ups"),
-            muscles = listOf(
-                MuscleAnatomyBadge("Lats", "lats", isPrimary = true),
-                MuscleAnatomyBadge("Mid/Upper Back", "upper_back", isPrimary = false),
-                MuscleAnatomyBadge("Biceps", "biceps", isPrimary = false)
-            ),
-            proTip = "Initiate every rep by pulling your shoulder blades down away from your ears and driving your elbows toward your ribs rather than craning your chin over the bar.",
-            steps = listOf(
-                "Select an assistance weight that allows strict reps across your target rep range. Kneel or stand securely on the pad and take an overhand grip slightly wider than shoulder-width.",
-                "Depress your shoulder blades, brace your core, and drive your elbows down toward your sides until your upper chest approaches the bar.",
-                "Lower yourself slowly over 2 to 3 seconds back to a controlled full stretch at the bottom without bouncing."
-            ),
-            legacyDefaultNotes = setOf("Full hang at bottom, chin cleanly over bar.")
-        ),
-        GuideSpec(
             id = "ex_reverse_pec_deck",
             aliases = setOf("reverse pec deck", "rear delt machine fly", "reverse pec dec"),
             muscles = listOf(

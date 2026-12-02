@@ -161,6 +161,7 @@ object ActiveWorkoutDraftStore {
         } else {
             null
         }
+        val isBackdated = scheduledDateMillis != null
         return ActiveWorkoutDraft(
             programId = obj.optString("programId"),
             dayKey = obj.optString("dayKey"),
@@ -169,12 +170,12 @@ object ActiveWorkoutDraftStore {
             targetWeekKey = obj.optString("targetWeekKey"),
             scheduledDateMillis = scheduledDateMillis,
             startedAtMillis = startedAt,
-            elapsedSeconds = elapsed,
+            elapsedSeconds = if (isBackdated) 0 else elapsed,
             exercises = exercises,
-            restTimerRemainingSec = remainingRest,
-            restTimerTotalSec = if (remainingRest > 0) obj.optInt("restTimerTotalSec", remainingRest) else 0,
-            restTimerExerciseName = if (remainingRest > 0) obj.optString("restTimerExerciseName") else "",
-            restTimerEndWallClockMs = if (remainingRest > 0) restEndWall else 0L,
+            restTimerRemainingSec = if (isBackdated) 0 else remainingRest,
+            restTimerTotalSec = if (!isBackdated && remainingRest > 0) obj.optInt("restTimerTotalSec", remainingRest) else 0,
+            restTimerExerciseName = if (!isBackdated && remainingRest > 0) obj.optString("restTimerExerciseName") else "",
+            restTimerEndWallClockMs = if (!isBackdated && remainingRest > 0) restEndWall else 0L,
             sessionNotes = obj.optString("sessionNotes")
         )
     }
