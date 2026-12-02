@@ -28,6 +28,15 @@
 -keepclassmembers class com.example.data.SocialComment { *; }
 -keepclassmembers class com.example.data.ClientAppConfig { *; }
 
+# Preserve Firebase App Check (provider factories, internal token storage/exchange, and registrars).
+# firebase-appcheck / recaptcha / playintegrity artifacts do not bundle consumer R8 keep rules,
+# so AGP 9 R8 Full Mode otherwise strips/unboxes internal App Check classes and breaks release tokens.
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-keep class com.google.android.play.core.integrity.** { *; }
+-keep class com.google.firebase.ai.** { *; }
+
 # Preserve enum reflection helpers used by safeValueOf and SDKs
 -keepclassmembers enum * {
     public static **[] values();

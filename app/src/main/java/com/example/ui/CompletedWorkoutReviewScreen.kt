@@ -157,10 +157,16 @@ fun CompletedWorkoutReviewScreen(
 
     BackHandler(enabled = !isSaving) { handleBack() }
 
+    val showSessionNotesCard = remember(session.id, session.updatedAt) {
+        !session.notes.isNullOrBlank()
+    }
     val doneExerciseCount = editedExercises.count { it.allSetsDone() }
     val totalExerciseCount = editedExercises.size.coerceAtLeast(1)
     val liveVolumeLbs = editedExercises.sumOf { ex -> ex.sets.sumOf { it.volumeLbs() } }
     val completedSetsCount = editedExercises.sumOf { it.completedSetsCount() }
+    val livePrCount = remember(editedExercises) {
+        editedExercises.count { ex -> ex.hitPr || ex.sets.any { it.hitPr && it.completed } }
+    }
     val dateLabel = remember(session.createdAt, session.dayKey) {
         session.createdAt?.toDate()?.let { date ->
             SimpleDateFormat("EEE, MMM d", Locale.US).format(date).uppercase(Locale.US)
@@ -239,7 +245,14 @@ fun CompletedWorkoutReviewScreen(
                     IconButton(
                         onClick = {
                             dismissKeyboard()
-                            onShareSession(session)
+                            onShareSession(
+                                session.copy(
+                                    exercises = editedExercises,
+                                    totalVolumeLbs = liveVolumeLbs,
+                                    prCount = livePrCount,
+                                    notes = editedSessionNotes.trim().takeIf { it.isNotEmpty() }
+                                )
+                            )
                         },
                         enabled = !isSaving,
                         modifier = Modifier.testTag("review_share_button")
@@ -330,7 +343,7 @@ fun CompletedWorkoutReviewScreen(
                     value = "$completedSetsCount logged",
                     modifier = Modifier.weight(1f)
                 )
-                if (session.prCount > 0) {
+                if (livePrCount > 0) {
                     Surface(
                         color = ext.prGoldSurface,
                         border = BorderStroke(1.dp, ext.prGoldBorder),
@@ -343,7 +356,7 @@ fun CompletedWorkoutReviewScreen(
                         ) {
                             Icon(Icons.Default.EmojiEvents, null, tint = ext.prGold, modifier = Modifier.size(14.dp))
                             Text(
-                                text = "${session.prCount} PR",
+                                text = "$livePrCount PR",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = ext.prGold,
@@ -369,7 +382,7 @@ fun CompletedWorkoutReviewScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (editedSessionNotes.isNotBlank()) {
+            if (showSessionNotesCard) {
                 item(key = "session_notes_card") {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -391,7 +404,19 @@ fun CompletedWorkoutReviewScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        if (editedSessionNotes.isEmpty()) {
+                                            Text(
+                                                text = "Add session check-in notes...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                }
                             )
                         }
                     }

@@ -2,18 +2,44 @@ package com.example.data
 
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val AI_TAG = "GeminiCoachRepo"
+private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
 
 class GeminiCoachRepository {
 
@@ -75,30 +101,105 @@ class GeminiCoachRepository {
         )
     )
 
-    private val structuredModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = reviewSchema
+    private fun createStructuredModel(
+        modelName: String,
+        level: ThinkingLevel,
+        schema: Schema,
+        outputTokenLimit: Int
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = schema
+            maxOutputTokens = outputTokenLimit
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
             }
-        )
+        }
+    )
+
+    private fun createChatModel(
+        modelName: String,
+        level: ThinkingLevel
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+    )
+
+    private val primaryReviewModel by lazy {
+        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, reviewSchema, outputTokenLimit = 4096)
     }
 
-    private val overloadModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = sessionOverloadSchema
-            }
-        )
+    private val fallbackReviewModel by lazy {
+        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, reviewSchema, outputTokenLimit = 4096)
     }
 
-    private val coachChatModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash"
-        )
+    private val primaryOverloadModel by lazy {
+        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, sessionOverloadSchema, outputTokenLimit = 8192)
+    }
+
+    private val fallbackOverloadModel by lazy {
+        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, sessionOverloadSchema, outputTokenLimit = 8192)
+    }
+
+    private val primaryCoachChatModel by lazy {
+        createChatModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
+    }
+
+    private val fallbackCoachChatModel by lazy {
+        createChatModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(AI_TAG, "Primary model ($PRIMARY_MODEL_NAME) timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back to $FALLBACK_MODEL_NAME", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(AI_TAG, "Primary model ($PRIMARY_MODEL_NAME) hit transient error; falling back to $FALLBACK_MODEL_NAME", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    private suspend fun streamStructuredJson(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        prompt: String
+    ): String = runWithFallback(primary = primary, fallback = fallback) { model ->
+        val buffer = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+            buffer.append(chunk.text.orEmpty())
+        }
+        buffer.toString()
     }
 
     suspend fun generateProgressReview(
@@ -150,11 +251,14 @@ class GeminiCoachRepository {
                 appendLine("Generate a precise, encouraging, science-grounded Adaptive Progress Review with 3-4 actionable recommendations.")
             }
 
-            val response = withTimeout(60_000L) {
-                structuredModel.generateContent(prompt)
+            val jsonText = streamStructuredJson(
+                primary = primaryReviewModel,
+                fallback = fallbackReviewModel,
+                prompt = prompt
+            )
+            if (jsonText.isBlank()) {
+                return Result.failure(IllegalStateException("Gemini returned an empty response."))
             }
-            val jsonText = response.text
-                ?: return Result.failure(IllegalStateException("Gemini returned an empty response."))
 
             val json = JSONObject(jsonText)
             val headline = json.optString("headline", "Adaptive Training Review").take(160)
@@ -186,8 +290,8 @@ class GeminiCoachRepository {
                 )
             )
         } catch (e: TimeoutCancellationException) {
-            Log.e(AI_TAG, "Progress review generation timed out", e)
-            Result.failure(Exception("AI review timed out after 60 seconds. Please try again."))
+            Log.e(AI_TAG, "Progress review generation timed out after fallback", e)
+            Result.failure(Exception("AI review timed out. Please try again."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -221,9 +325,12 @@ class GeminiCoachRepository {
             }
         }
 
-        val chat = coachChatModel.startChat(history = chatHistory)
-        val accumulated = StringBuilder()
-        withTimeout(60_000L) {
+        runWithFallback(
+            primary = primaryCoachChatModel,
+            fallback = fallbackCoachChatModel
+        ) { model ->
+            val chat = model.startChat(history = chatHistory)
+            val accumulated = StringBuilder()
             chat.sendMessageStream(question).collect { chunk ->
                 val text = chunk.text.orEmpty()
                 if (text.isNotEmpty()) {
@@ -325,11 +432,14 @@ class GeminiCoachRepository {
                 appendLine("3. Keep summaryHint ultra-short (max 32 chars) and rationale concise, concrete, and encouraging.")
             }
 
-            val response = withTimeout(45_000L) {
-                overloadModel.generateContent(prompt)
+            val jsonText = streamStructuredJson(
+                primary = primaryOverloadModel,
+                fallback = fallbackOverloadModel,
+                prompt = prompt
+            )
+            if (jsonText.isBlank()) {
+                return Result.failure(IllegalStateException("Gemini returned an empty response."))
             }
-            val jsonText = response.text
-                ?: return Result.failure(IllegalStateException("Gemini returned an empty response."))
 
             val json = JSONObject(jsonText)
             val headline = json.optString("sessionHeadline", "AI targets tuned to your history & recovery.")
@@ -368,8 +478,8 @@ class GeminiCoachRepository {
                 )
             )
         } catch (e: TimeoutCancellationException) {
-            Log.e(AI_TAG, "Workout overload boost timed out", e)
-            Result.failure(Exception("AI Adjust timed out after 45 seconds. Please try again."))
+            Log.e(AI_TAG, "Workout overload boost timed out after fallback", e)
+            Result.failure(Exception("AI Adjust timed out. Please try again."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

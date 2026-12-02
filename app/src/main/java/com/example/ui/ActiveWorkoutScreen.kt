@@ -1241,9 +1241,15 @@ private fun ActiveExerciseAccordionCard(
 
                             // Sync visible inputs when completing a set auto-accepts placeholder values,
                             // or when the athlete taps "Apply Target" specifically for this set.
-                            val isAppliedTargetForThisSet = appliedTargetEvent?.first == exerciseIndex &&
+                            val appliedNonceForThisSet = if (
+                                appliedTargetEvent != null &&
+                                appliedTargetEvent.first == exerciseIndex &&
                                 appliedTargetEvent.second == setIdx
-                            val appliedNonceForThisSet = if (isAppliedTargetForThisSet) appliedTargetEvent?.third ?: 0 else 0
+                            ) {
+                                appliedTargetEvent.third
+                            } else {
+                                0
+                            }
                             LaunchedEffect(set.completed, appliedNonceForThisSet, unitSystem) {
                                 if (set.completed) {
                                     if (weightText.isEmpty() && set.weightLbs > 0.0) {
@@ -1350,7 +1356,7 @@ private fun ActiveExerciseAccordionCard(
                                             modifier = Modifier.width(54.dp)
                                         )
                                         ProgressionDirectionArrowSlot(
-                                            direction = if (showArrows) suggestion!!.weightDirection else ProgressionDirection.NONE,
+                                            direction = if (showArrows && suggestion != null) suggestion.weightDirection else ProgressionDirection.NONE,
                                             isRepResetAfterLoadJump = false,
                                             onClick = { onInspectOverload(setIdx) },
                                             testTag = "weight_arrow_${exercise.exerciseId}_${set.setNumber}"
@@ -1380,7 +1386,7 @@ private fun ActiveExerciseAccordionCard(
                                             (suggestion.weightDirection == ProgressionDirection.INCREASE_STRONG ||
                                                 suggestion.weightDirection == ProgressionDirection.INCREASE_MILD)
                                         ProgressionDirectionArrowSlot(
-                                            direction = if (showArrows) suggestion!!.repsDirection else ProgressionDirection.NONE,
+                                            direction = if (showArrows && suggestion != null) suggestion.repsDirection else ProgressionDirection.NONE,
                                             isRepResetAfterLoadJump = isRepReset,
                                             onClick = { onInspectOverload(setIdx) },
                                             testTag = "reps_arrow_${exercise.exerciseId}_${set.setNumber}"
@@ -2014,13 +2020,14 @@ private fun OverloadTargetRationaleDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        if (!suggestion?.deltaLabel.isNullOrBlank()) {
+                        val deltaLabel = suggestion?.deltaLabel?.takeIf { it.isNotBlank() }
+                        if (deltaLabel != null) {
                             Surface(
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
-                                    text = suggestion!!.deltaLabel,
+                                    text = deltaLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,

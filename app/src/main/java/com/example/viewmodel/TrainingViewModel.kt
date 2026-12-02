@@ -48,6 +48,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1963,6 +1964,7 @@ class TrainingViewModel(
         updatedNotes: String?,
         onSaved: () -> Unit = {}
     ) {
+        if (_isSavingWorkout.value) return
         if (original.id.isBlank()) return
         val normalizedExercises = updatedExercises.map { ex ->
             ex.copy(
@@ -2211,6 +2213,8 @@ class TrainingViewModel(
                 } else {
                     _coachChatState.value = AiStreamState.Error("Coach returned an empty response.")
                 }
+            } catch (e: TimeoutCancellationException) {
+                _coachChatState.value = AiStreamState.Error("AI Coach timed out. Please try again.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

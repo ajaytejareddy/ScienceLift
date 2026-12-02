@@ -4,6 +4,17 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.5.1] - Release App Check Fix, Faster Gemini AI & Review Polish
+
+### Fixed
+- **Release Firebase App Check Token Fix:** Preserved Firebase App Check, ComponentRegistrar, reCAPTCHA Enterprise, Play Integrity, and Firebase AI Logic classes from AGP 9 R8 Full Mode stripping in release builds, and replaced reflective resource lookups with direct resource references so **AI Adjust**, **Ask Coach**, and **Adaptive Progress Reviews** authenticate reliably in hardened release APKs.
+- **Completed Workout Review Stability:** Kept the **Session Check-In** notes editor mounted when clearing text, updated the PR badge and shared workout summary to reflect live in-progress edits, and added a double-submit guard when saving changes.
+- **AI Coach Timeout Recovery:** Caught stream timeouts before coroutine cancellation so AI Coach never stalls in a loading state if a network request times out.
+- **Release Mapping Archive:** Updated the GitHub Actions release workflow to archive the full R8 mapping directory (`mapping.txt` and `mapping.prt`).
+
+### Improved
+- **Upgraded Gemini AI Speed & Resilience:** Upgraded AI Coach, Adaptive Progress Reviews, and AI Adjust to **`gemini-4-hydrogen`** (`LOW` thinking) with streaming structured JSON and automatic split-timeout failover to **`gemini-3.5-flash-lite`** (`MINIMAL` thinking) on timeouts, rate limits, or transient overload—cutting response latency while keeping authentic App Check/auth errors transparent.
+
 ## [1.5.0] - Progressive Overload Guidance, Completed Workout Review, Smart Duration & Release Hardening
 
 ### Added
