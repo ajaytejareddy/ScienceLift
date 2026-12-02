@@ -12,12 +12,14 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
@@ -190,6 +192,33 @@ class GeminiCoachRepository {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
+    private suspend fun enrichAppCheckError(original: Exception): Exception {
+        val msg = original.localizedMessage.orEmpty()
+        if (!msg.contains("app check", ignoreCase = true)) return original
+        val detail = try {
+            withTimeout(8_000L) {
+                FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+            }
+            null
+        } catch (ce: CancellationException) {
+            if (ce is TimeoutCancellationException) {
+                "App Check token request timed out"
+            } else {
+                throw ce
+            }
+        } catch (t: Exception) {
+            t.localizedMessage
+                ?.replace(Regex("key=[^&\\s]+"), "key=REDACTED")
+                ?.trim()
+                ?.take(180)
+        }
+        return if (!detail.isNullOrBlank()) {
+            Exception("$msg ($detail)")
+        } else {
+            original
+        }
+    }
+
     private suspend fun streamStructuredJson(
         primary: GenerativeModel,
         fallback: GenerativeModel,
@@ -296,7 +325,8 @@ class GeminiCoachRepository {
             throw e
         } catch (e: Exception) {
             Log.e(AI_TAG, "Progress review generation failed", e)
-            Result.failure(Exception(e.localizedMessage ?: "Failed to generate AI progress review."))
+            val enriched = enrichAppCheckError(e)
+            Result.failure(Exception(enriched.localizedMessage ?: "Failed to generate AI progress review."))
         }
     }
 
@@ -325,19 +355,27 @@ class GeminiCoachRepository {
             }
         }
 
-        runWithFallback(
-            primary = primaryCoachChatModel,
-            fallback = fallbackCoachChatModel
-        ) { model ->
-            val chat = model.startChat(history = chatHistory)
-            val accumulated = StringBuilder()
-            chat.sendMessageStream(question).collect { chunk ->
-                val text = chunk.text.orEmpty()
-                if (text.isNotEmpty()) {
-                    accumulated.append(text)
-                    emit(accumulated.toString())
+        try {
+            runWithFallback(
+                primary = primaryCoachChatModel,
+                fallback = fallbackCoachChatModel
+            ) { model ->
+                val chat = model.startChat(history = chatHistory)
+                val accumulated = StringBuilder()
+                chat.sendMessageStream(question).collect { chunk ->
+                    val text = chunk.text.orEmpty()
+                    if (text.isNotEmpty()) {
+                        accumulated.append(text)
+                        emit(accumulated.toString())
+                    }
                 }
             }
+        } catch (e: TimeoutCancellationException) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw enrichAppCheckError(e)
         }
     }
 
@@ -484,7 +522,8 @@ class GeminiCoachRepository {
             throw e
         } catch (e: Exception) {
             Log.e(AI_TAG, "Workout overload boost failed", e)
-            Result.failure(Exception(e.localizedMessage ?: "Failed to generate AI progressive overload targets."))
+            val enriched = enrichAppCheckError(e)
+            Result.failure(Exception(enriched.localizedMessage ?: "Failed to generate AI progressive overload targets."))
         }
     }
 }

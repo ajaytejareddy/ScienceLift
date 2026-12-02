@@ -1356,7 +1356,7 @@ private fun ActiveExerciseAccordionCard(
                                             modifier = Modifier.width(54.dp)
                                         )
                                         ProgressionDirectionArrowSlot(
-                                            direction = if (showArrows && suggestion != null) suggestion.weightDirection else ProgressionDirection.NONE,
+                                            direction = if (showArrows) suggestion.weightDirection else ProgressionDirection.NONE,
                                             isRepResetAfterLoadJump = false,
                                             onClick = { onInspectOverload(setIdx) },
                                             testTag = "weight_arrow_${exercise.exerciseId}_${set.setNumber}"
@@ -1386,7 +1386,7 @@ private fun ActiveExerciseAccordionCard(
                                             (suggestion.weightDirection == ProgressionDirection.INCREASE_STRONG ||
                                                 suggestion.weightDirection == ProgressionDirection.INCREASE_MILD)
                                         ProgressionDirectionArrowSlot(
-                                            direction = if (showArrows && suggestion != null) suggestion.repsDirection else ProgressionDirection.NONE,
+                                            direction = if (showArrows) suggestion.repsDirection else ProgressionDirection.NONE,
                                             isRepResetAfterLoadJump = isRepReset,
                                             onClick = { onInspectOverload(setIdx) },
                                             testTag = "reps_arrow_${exercise.exerciseId}_${set.setNumber}"

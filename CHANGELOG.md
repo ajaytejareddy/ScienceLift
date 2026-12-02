@@ -4,6 +4,12 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.5.2] - Sideloaded APK App Check Key & Diagnostics
+
+### Fixed
+- **Non-Play Store App Check Key:** Updated ScienceLift's Fraud Defense (reCAPTCHA Enterprise) Android App Check key to the newly provisioned non-Play Store key so sideloaded GitHub release APKs validate cleanly with Enforced Firebase AI Logic (**Ask Coach**, **AI Adjust**, and **Adaptive Progress Reviews**).
+- **Clearer App Check Diagnostics:** If an App Check attestation check ever fails on-device, AI errors now include the redacted underlying attestation reason for instant troubleshooting.
+
 ## [1.5.1] - Release App Check Fix, Faster Gemini AI & Review Polish
 
 ### Fixed
