@@ -1050,13 +1050,13 @@ class CoreLogicUnitTest {
 
         assertEquals(3, greenSquat.setSuggestions.size)
         val s1 = greenSquat.setSuggestions[0]
-        assertEquals(ProgressionDirection.NONE, s1.weightDirection)
+        assertEquals(ProgressionDirection.HOLD, s1.weightDirection)
         assertEquals(ProgressionDirection.INCREASE_STRONG, s1.repsDirection)
         assertEquals(110.0, s1.suggestedWeightLbs, 0.01)
         assertEquals(10, s1.suggestedReps)
 
         val s2 = greenSquat.setSuggestions[1]
-        assertEquals(ProgressionDirection.NONE, s2.weightDirection)
+        assertEquals(ProgressionDirection.HOLD, s2.weightDirection)
         assertEquals(ProgressionDirection.INCREASE_MILD, s2.repsDirection)
         assertEquals(8, s2.suggestedReps)
 
@@ -1067,6 +1067,76 @@ class CoreLogicUnitTest {
         assertEquals(105.0, s3.suggestedWeightLbs, 0.01)
         assertEquals(6, s3.suggestedReps)
         assertTrue(greenSquat.summaryHint.contains("+5 lbs"))
+    }
+
+    @Test
+    fun `static overload engine progresses FAILURE sets in YELLOW recovery and anchors summary to top working weight`() {
+        // Barbell Row: Set 1 ramp 50x9 EASY, Sets 2-3 working 60x9 FAILURE (8-12 range, YELLOW recovery)
+        val rowPlan = ProgressiveOverloadEngine.buildStaticExercisePlan(
+            previousSets = listOf(
+                LoggedSet(1, 50.0, 9, EffortLevel.EASY.name, completed = true),
+                LoggedSet(2, 60.0, 9, EffortLevel.FAILURE.name, completed = true),
+                LoggedSet(3, 60.0, 9, EffortLevel.FAILURE.name, completed = true)
+            ),
+            targetSetsCount = 3,
+            minReps = 8,
+            maxReps = 12,
+            equipment = "Barbell",
+            primaryMuscle = "Back",
+            recoveryZone = RecoveryZone.YELLOW,
+            recoveryScore = 54,
+            unitSystem = UnitSystem.LBS
+        )
+        assertEquals("+1 rep @ 60 lbs", rowPlan.summaryHint)
+        assertEquals(ProgressionDirection.HOLD, rowPlan.setSuggestions[0].weightDirection)
+        assertEquals(ProgressionDirection.INCREASE_STRONG, rowPlan.setSuggestions[0].repsDirection)
+        assertEquals(ProgressionDirection.HOLD, rowPlan.setSuggestions[1].weightDirection)
+        assertEquals(ProgressionDirection.INCREASE_MILD, rowPlan.setSuggestions[1].repsDirection)
+        assertEquals(10, rowPlan.setSuggestions[1].suggestedReps)
+
+        // Reverse Pec Deck: Set 1 at ceiling (40x15 FAILURE), Sets 2-3 below ceiling (13, 10 FAILURE)
+        val pecDeckPlan = ProgressiveOverloadEngine.buildStaticExercisePlan(
+            previousSets = listOf(
+                LoggedSet(1, 40.0, 15, EffortLevel.FAILURE.name, completed = true),
+                LoggedSet(2, 40.0, 13, EffortLevel.FAILURE.name, completed = true),
+                LoggedSet(3, 40.0, 10, EffortLevel.FAILURE.name, completed = true)
+            ),
+            targetSetsCount = 3,
+            minReps = 10,
+            maxReps = 15,
+            equipment = "Machine",
+            primaryMuscle = "Shoulders",
+            recoveryZone = RecoveryZone.YELLOW,
+            recoveryScore = 54,
+            unitSystem = UnitSystem.LBS
+        )
+        assertEquals("+1 rep @ 40 lbs", pecDeckPlan.summaryHint)
+        assertEquals(ProgressionDirection.HOLD, pecDeckPlan.setSuggestions[0].repsDirection)
+        assertEquals(ProgressionDirection.INCREASE_MILD, pecDeckPlan.setSuggestions[1].repsDirection)
+        assertEquals(14, pecDeckPlan.setSuggestions[1].suggestedReps)
+        assertEquals(ProgressionDirection.INCREASE_MILD, pecDeckPlan.setSuggestions[2].repsDirection)
+        assertEquals(11, pecDeckPlan.setSuggestions[2].suggestedReps)
+
+        // Full ceiling mastery across ALL working sets at FAILURE in YELLOW recovery -> triggers weight jump
+        val masteredPlan = ProgressiveOverloadEngine.buildStaticExercisePlan(
+            previousSets = listOf(
+                LoggedSet(1, 40.0, 15, EffortLevel.FAILURE.name, completed = true),
+                LoggedSet(2, 40.0, 15, EffortLevel.FAILURE.name, completed = true),
+                LoggedSet(3, 40.0, 15, EffortLevel.FAILURE.name, completed = true)
+            ),
+            targetSetsCount = 3,
+            minReps = 10,
+            maxReps = 15,
+            equipment = "Machine",
+            primaryMuscle = "Shoulders",
+            recoveryZone = RecoveryZone.YELLOW,
+            recoveryScore = 54,
+            unitSystem = UnitSystem.LBS
+        )
+        assertEquals(ProgressionDirection.INCREASE_MILD, masteredPlan.setSuggestions[0].weightDirection)
+        assertEquals(45.0, masteredPlan.setSuggestions[0].suggestedWeightLbs, 0.01)
+        assertEquals(10, masteredPlan.setSuggestions[0].suggestedReps)
+        assertTrue(masteredPlan.summaryHint.contains("+5 lbs"))
     }
 
     @Test

@@ -4,6 +4,13 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.5.3] - Smarter Offline Progressive Overload Calculations
+
+### Improved
+- **Aligned Offline Double Progression with AI Coach:** Updated the instant static progressive overload engine so max-effort (`Failure`) sets below your rep ceiling now push for **`+1 rep`** at steady load under Green, Moderate, and Standard recovery instead of stalling on Hold (while keeping Red-recovery protection intact), and hitting the rep ceiling across all working sets now unlocks the next weight jump.
+- **Top Working Weight Summary Chips:** Exercise overload chips now anchor to your heaviest working-set weight (e.g., `+1 rep @ 60 lbs` instead of quoting a lighter Set 1 ramp-up weight like `50 lbs`).
+- **Consistent `=` Load Indicators:** Sets pushing reps at the same external weight now consistently display the `=` hold cue beside the weight column to match **AI Adjust**.
+
 ## [1.5.2] - Sideloaded APK App Check Key & Diagnostics
 
 ### Fixed

@@ -121,6 +121,11 @@ object ProgressiveOverloadEngine {
             )
         }
 
+        val validPreviousSets = previousSets.filter { it.weightLbs > 0.0 || it.reps > 0 }
+        val maxWorkingWeightLbs = validPreviousSets.maxOfOrNull { it.weightLbs } ?: 0.0
+        val allWorkingSetsAtCeiling = validPreviousSets.isNotEmpty() &&
+            validPreviousSets.all { it.reps >= safeMax }
+
         val suggestions = (1..count).map { setNum ->
             val prev = previousSets.getOrNull(setNum - 1)
                 ?: previousSets.lastOrNull { it.weightLbs > 0.0 || it.reps > 0 }
@@ -133,13 +138,38 @@ object ProgressiveOverloadEngine {
                 primaryMuscle = primaryMuscle,
                 recoveryZone = recoveryZone,
                 recoveryScore = recoveryScore,
-                unitSystem = unitSystem
+                unitSystem = unitSystem,
+                allWorkingSetsAtCeiling = allWorkingSetsAtCeiling
             )
         }
 
-        val lead = suggestions.firstOrNull { it.weightDirection == ProgressionDirection.INCREASE_STRONG || it.weightDirection == ProgressionDirection.INCREASE_MILD }
+        val topWeightSetNumbers = if (maxWorkingWeightLbs > 0.0) {
+            previousSets
+                .filter { it.weightLbs >= maxWorkingWeightLbs - 0.5 }
+                .map { it.setNumber }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        val topWeightSuggestions = suggestions
+            .filter { it.setNumber in topWeightSetNumbers }
+            .ifEmpty { suggestions }
+
+        val lead = topWeightSuggestions.firstOrNull {
+            it.weightDirection == ProgressionDirection.INCREASE_STRONG || it.weightDirection == ProgressionDirection.INCREASE_MILD
+        }
+            ?: suggestions.firstOrNull {
+                it.weightDirection == ProgressionDirection.INCREASE_STRONG || it.weightDirection == ProgressionDirection.INCREASE_MILD
+            }
+            ?: topWeightSuggestions.firstOrNull { it.weightDirection == ProgressionDirection.DECREASE }
+            ?: topWeightSuggestions.firstOrNull {
+                it.repsDirection == ProgressionDirection.INCREASE_STRONG || it.repsDirection == ProgressionDirection.INCREASE_MILD
+            }
             ?: suggestions.firstOrNull { it.weightDirection == ProgressionDirection.DECREASE }
-            ?: suggestions.firstOrNull { it.hasGuidance }
+            ?: suggestions.firstOrNull {
+                it.repsDirection == ProgressionDirection.INCREASE_STRONG || it.repsDirection == ProgressionDirection.INCREASE_MILD
+            }
+            ?: topWeightSuggestions.firstOrNull { it.hasGuidance }
             ?: suggestions.first()
 
         val summaryHint = buildExerciseSummaryHint(
@@ -166,7 +196,8 @@ object ProgressiveOverloadEngine {
         primaryMuscle: String,
         recoveryZone: RecoveryZone,
         recoveryScore: Int?,
-        unitSystem: UnitSystem
+        unitSystem: UnitSystem,
+        allWorkingSetsAtCeiling: Boolean = false
     ): SetProgressionSuggestion {
         if (prev == null || (prev.weightLbs <= 0.0 && prev.reps <= 0)) {
             return SetProgressionSuggestion(setNumber = setNumber)
@@ -230,7 +261,7 @@ object ProgressiveOverloadEngine {
                 )
             }
 
-            if (effort == EffortLevel.FAILURE) {
+            if (effort == EffortLevel.FAILURE && !allWorkingSetsAtCeiling) {
                 return SetProgressionSuggestion(
                     setNumber = setNumber,
                     weightDirection = ProgressionDirection.HOLD,
@@ -238,7 +269,7 @@ object ProgressiveOverloadEngine {
                     suggestedWeightLbs = prev.weightLbs,
                     suggestedReps = prev.reps,
                     deltaLabel = "Hold",
-                    reason = "Hit ${prev.reps} reps at Max Effort last session — own this weight with cleaner control before adding load.",
+                    reason = "Hit top of range (${prev.reps} reps) at Max Effort — hold this set cleanly while bringing remaining sets up to $maxReps before adding load.",
                     source = ProgressionSource.STATIC_RULE
                 )
             }
@@ -272,20 +303,21 @@ object ProgressiveOverloadEngine {
             )
         }
 
-        // 3. Within or Below Rep Range -> Push Reps First
+        // 3. Within or Below Rep Range -> Hold Working Weight & Push Reps First
         val repsToCeiling = (maxReps - prev.reps).coerceAtLeast(1)
+        val steadyWeightDir = if (isBodyweightOnly) ProgressionDirection.NONE else ProgressionDirection.HOLD
         return when (effort) {
             EffortLevel.EASY -> {
                 val repAdd = minOf(2, repsToCeiling)
                 val targetReps = prev.reps + repAdd
                 SetProgressionSuggestion(
                     setNumber = setNumber,
-                    weightDirection = ProgressionDirection.NONE,
+                    weightDirection = steadyWeightDir,
                     repsDirection = ProgressionDirection.INCREASE_STRONG,
                     suggestedWeightLbs = prev.weightLbs,
                     suggestedReps = targetReps,
                     deltaLabel = "+$repAdd ${if (repAdd == 1) "rep" else "reps"}",
-                    reason = "Previous set felt Easy (${prev.reps} reps) — push for $targetReps reps toward the top of your $minReps–$maxReps range.",
+                    reason = "Previous set felt Easy (${prev.reps} reps) — keep load steady and push for $targetReps reps toward the top of your $minReps–$maxReps range.",
                     source = ProgressionSource.STATIC_RULE
                 )
             }
@@ -299,7 +331,7 @@ object ProgressiveOverloadEngine {
                 }
                 SetProgressionSuggestion(
                     setNumber = setNumber,
-                    weightDirection = ProgressionDirection.NONE,
+                    weightDirection = steadyWeightDir,
                     repsDirection = dir,
                     suggestedWeightLbs = prev.weightLbs,
                     suggestedReps = targetReps,
@@ -312,7 +344,7 @@ object ProgressiveOverloadEngine {
                 val targetReps = (prev.reps + 1).coerceAtMost(maxReps)
                 SetProgressionSuggestion(
                     setNumber = setNumber,
-                    weightDirection = ProgressionDirection.NONE,
+                    weightDirection = steadyWeightDir,
                     repsDirection = ProgressionDirection.INCREASE_MILD,
                     suggestedWeightLbs = prev.weightLbs,
                     suggestedReps = targetReps,
@@ -322,30 +354,17 @@ object ProgressiveOverloadEngine {
                 )
             }
             EffortLevel.FAILURE -> {
-                if (recoveryZone == RecoveryZone.GREEN) {
-                    val targetReps = (prev.reps + 1).coerceAtMost(maxReps)
-                    SetProgressionSuggestion(
-                        setNumber = setNumber,
-                        weightDirection = ProgressionDirection.NONE,
-                        repsDirection = ProgressionDirection.INCREASE_MILD,
-                        suggestedWeightLbs = prev.weightLbs,
-                        suggestedReps = targetReps,
-                        deltaLabel = "+1 rep",
-                        reason = "Green recovery today — keep load steady and try adding 1 controlled rep over last session's max-effort set.",
-                        source = ProgressionSource.STATIC_RULE
-                    )
-                } else {
-                    SetProgressionSuggestion(
-                        setNumber = setNumber,
-                        weightDirection = ProgressionDirection.HOLD,
-                        repsDirection = ProgressionDirection.HOLD,
-                        suggestedWeightLbs = prev.weightLbs,
-                        suggestedReps = prev.reps.coerceAtLeast(1),
-                        deltaLabel = "Hold",
-                        reason = "Hit Max Effort at ${prev.reps} reps last time — match the weight and reps with cleaner tempo before progressing.",
-                        source = ProgressionSource.STATIC_RULE
-                    )
-                }
+                val targetReps = (prev.reps + 1).coerceAtMost(maxReps)
+                SetProgressionSuggestion(
+                    setNumber = setNumber,
+                    weightDirection = steadyWeightDir,
+                    repsDirection = ProgressionDirection.INCREASE_MILD,
+                    suggestedWeightLbs = prev.weightLbs,
+                    suggestedReps = targetReps,
+                    deltaLabel = "+1 rep",
+                    reason = "Hit Max Effort at ${prev.reps} reps last time with $recoveryContext — hold load steady and aim for 1 extra controlled rep toward $maxReps.",
+                    source = ProgressionSource.STATIC_RULE
+                )
             }
         }
     }
