@@ -613,9 +613,22 @@ private fun AuthenticatedScienceLiftApp(
 
     // Full-screen overlay routes (with BackHandler inside each screen)
     if (showActiveWorkout && activeDraft != null) {
+        val currentDraft = activeDraft!!
+        val matchedTemplateDay = remember(programs, activeProgram, currentDraft.programId, currentDraft.dayKey, currentDraft.title) {
+            val prog = programs.firstOrNull { it.id == currentDraft.programId } ?: activeProgram
+            prog?.days?.firstOrNull { !it.restDay && it.dayKey.equals(currentDraft.dayKey, ignoreCase = true) }
+                ?: prog?.days?.firstOrNull { !it.restDay && it.title.equals(currentDraft.title, ignoreCase = true) }
+        }
+        val canSaveOrderToProgram = matchedTemplateDay != null && matchedTemplateDay.exercises.size > 1
+        val differsFromProgramTemplate = remember(matchedTemplateDay, currentDraft.exercises) {
+            matchedTemplateDay != null && com.example.data.ExerciseReorderHelper.hasTemplateOrderChanged(
+                templateExercises = matchedTemplateDay.exercises,
+                orderedKeys = currentDraft.exercises.map { it.exerciseId to it.name }
+            )
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             ActiveWorkoutScreen(
-                draft = activeDraft!!,
+                draft = currentDraft,
                 unitSystem = unitSystem,
                 exerciseLibrary = exercises,
                 isSaving = isSavingWorkout,
@@ -656,7 +669,10 @@ private fun AuthenticatedScienceLiftApp(
                 onStartRest = trainingVm::startRestTimer,
                 onAdjustRest = trainingVm::adjustRestTimer,
                 onStopRest = trainingVm::stopRestTimer,
-                onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
+                onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName },
+                canSaveOrderToProgram = canSaveOrderToProgram,
+                differsFromProgramTemplate = differsFromProgramTemplate,
+                onReorderExercises = trainingVm::reorderExercisesInActiveWorkout
             )
             SnackbarHost(
                 hostState = snackbarHostState,

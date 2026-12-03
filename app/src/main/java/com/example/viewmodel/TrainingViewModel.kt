@@ -1542,6 +1542,81 @@ class TrainingViewModel(
         }
     }
 
+    fun reorderExercisesInActiveWorkout(
+        reorderedExercises: List<LoggedExerciseDraft>,
+        saveToProgram: Boolean
+    ) {
+        val currentDraft = _activeDraft.value ?: return
+        if (reorderedExercises.isEmpty()) return
+
+        val orderChangedInSession = reorderedExercises.map { it.exerciseId to it.name } !=
+            currentDraft.exercises.map { it.exerciseId to it.name }
+
+        if (orderChangedInSession) {
+            updateActiveDraft(markActivity = true) { draft ->
+                draft?.copy(exercises = reorderedExercises)
+            }
+        }
+
+        if (!saveToProgram) {
+            if (orderChangedInSession) {
+                _statusMessage.value = "Exercises reordered for today's workout"
+            }
+            return
+        }
+
+        val allPrograms = (programsState.value as? UiState.Success)?.data.orEmpty()
+        val targetProgram = allPrograms.firstOrNull { it.id == currentDraft.programId }
+            ?: activeProgram.value
+        if (targetProgram == null) {
+            _statusMessage.value = "Exercises reordered for today's workout"
+            return
+        }
+
+        val matchedDay = targetProgram.days.firstOrNull {
+            !it.restDay && it.dayKey.equals(currentDraft.dayKey, ignoreCase = true)
+        } ?: targetProgram.days.firstOrNull {
+            !it.restDay && it.title.equals(currentDraft.title, ignoreCase = true)
+        }
+        if (matchedDay == null) {
+            _statusMessage.value = "Exercises reordered for today's workout"
+            return
+        }
+
+        val orderedKeys = reorderedExercises.map { it.exerciseId to it.name }
+        val reorderedPrescriptions = com.example.data.ExerciseReorderHelper.reorderPrescriptionsToMatch(
+            templateExercises = matchedDay.exercises,
+            orderedKeys = orderedKeys
+        )
+        if (reorderedPrescriptions == matchedDay.exercises) {
+            _statusMessage.value = if (orderChangedInSession) {
+                "Exercises reordered for today's workout"
+            } else {
+                "${matchedDay.title} already matches this order"
+            }
+            return
+        }
+
+        val updatedDays = targetProgram.days.map { day ->
+            if (day.dayKey == matchedDay.dayKey) day.copy(exercises = reorderedPrescriptions) else day
+        }
+        if (isDemoMode) {
+            _demoPrograms.update { list ->
+                list.map { if (it.id == targetProgram.id) it.copy(days = updatedDays) else it }
+            }
+            _statusMessage.value = "Exercise order saved to ${matchedDay.title}"
+            return
+        }
+        viewModelScope.launch {
+            val res = repo!!.saveProgram(targetProgram.copy(days = updatedDays), isNew = false)
+            _statusMessage.value = if (res.isSuccess) {
+                "Exercise order saved to ${matchedDay.title}"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Reordered today, but failed to save split"
+            }
+        }
+    }
+
     fun startRestTimer(seconds: Int, exerciseName: String, scheduleAlarm: Boolean = true) {
         restTimerJob?.cancel()
         val safeSec = seconds.coerceIn(1, 600)

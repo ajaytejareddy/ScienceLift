@@ -1,6 +1,10 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -21,13 +25,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -49,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,14 +61,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DayTemplate
 import com.example.data.ExerciseDefinition
 import com.example.data.ExercisePrescription
+import com.example.data.ExerciseReorderHelper
 import com.example.data.StarterCatalog
 import com.example.data.UnitSystem
 import com.example.ui.theme.LocalScienceLiftColors
@@ -91,6 +99,14 @@ fun WorkoutDetailScreen(
     var showAddExerciseDialog by remember { mutableStateOf(false) }
     var showEditTitleDialog by remember { mutableStateOf(false) }
     var editingPrescriptionIdx by remember { mutableStateOf<Int?>(null) }
+    var localExercises by remember(day.dayKey) { mutableStateOf(day.exercises) }
+    var isDraggingExercise by remember { mutableStateOf(false) }
+
+    LaunchedEffect(day.exercises, isDraggingExercise) {
+        if (!isDraggingExercise) {
+            localExercises = day.exercises
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -319,122 +335,231 @@ fun WorkoutDetailScreen(
 
                 // Exercises Header
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${day.exercises.size} exercises",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            IconButton(
-                                onClick = { showAddExerciseDialog = true },
-                                modifier = Modifier.testTag("add_exercise_to_day_button")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${localExercises.size} exercises",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                IconButton(
+                                    onClick = { showAddExerciseDialog = true },
+                                    modifier = Modifier.testTag("add_exercise_to_day_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Add exercise",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                        if (localExercises.size > 1) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Add exercise",
-                                    tint = MaterialTheme.colorScheme.primary
+                                    imageVector = Icons.Default.DragIndicator,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Drag handles or hold a card to reorder • saved to your split",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
                 }
 
-                // Exercise List Cards
-                itemsIndexed(day.exercises) { index, rx ->
-                    var menuOpen by remember { mutableStateOf(false) }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, ext.cardBorder),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenExerciseGuide(rx.exerciseId, rx.name) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(
-                                    id = drawableForExercise(
-                                        exerciseId = rx.exerciseId,
-                                        exerciseName = rx.name,
-                                        primaryMuscle = rx.primaryMuscle,
-                                        fallbackKey = rx.thumbnailKey
-                                    )
-                                ),
-                                contentDescription = rx.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(62.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = rx.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = rx.repRangeLabel(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "${rx.primaryMuscle} • Rest ${formatDurationTimer(rx.restSeconds)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                // Smoothly Reorderable Exercise List Cards
+                item(key = "detail_exercise_reorder_list") {
+                    val stableKeys = remember(localExercises) {
+                        ExerciseReorderHelper.stableExerciseKeys(
+                            localExercises.map { it.exerciseId to it.name }
+                        )
+                    }
+                    DraggableReorderColumn(
+                        items = localExercises,
+                        itemKey = { idx, _ -> stableKeys.getOrElse(idx) { "rx_$idx" } },
+                        itemSpacing = 12.dp,
+                        dragEnabled = localExercises.size > 1,
+                        onDragStart = { isDraggingExercise = true },
+                        onMove = { from, to ->
+                            localExercises = ExerciseReorderHelper.moveItem(localExercises, from, to)
+                        },
+                        onDragEnd = {
+                            isDraggingExercise = false
+                            val finalList = localExercises
+                            if (finalList != day.exercises) {
+                                onUpdateDay(day.copy(exercises = finalList))
                             }
-                            Box {
-                                IconButton(onClick = { menuOpen = true }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Exercise options")
+                        },
+                        onDragCancel = {
+                            isDraggingExercise = false
+                            localExercises = day.exercises
+                        },
+                        modifier = Modifier.testTag("workout_detail_exercise_list")
+                    ) { index, rx, isDragging, dragTranslationY, handleModifier ->
+                        var menuOpen by remember { mutableStateOf(false) }
+                        val scale by animateFloatAsState(
+                            targetValue = if (isDragging) 1.025f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "detail_ex_scale"
+                        )
+                        val elevation by animateDpAsState(
+                            targetValue = if (isDragging) 10.dp else 0.dp,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "detail_ex_elevation"
+                        )
+                        Surface(
+                            color = if (isDragging) {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                width = if (isDragging) 2.dp else 1.dp,
+                                color = if (isDragging) MaterialTheme.colorScheme.primary else ext.cardBorder
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            shadowElevation = elevation,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationY = dragTranslationY
+                                    scaleX = scale
+                                    scaleY = scale
                                 }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Form Guide & Video") },
-                                        onClick = {
-                                            menuOpen = false
-                                            onOpenExerciseGuide(rx.exerciseId, rx.name)
-                                        }
+                                .clickable(enabled = !isDraggingExercise) {
+                                    onOpenExerciseGuide(rx.exerciseId, rx.name)
+                                }
+                                .testTag("detail_exercise_card_${rx.exerciseId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (localExercises.size > 1) {
+                                    Box(
+                                        modifier = handleModifier
+                                            .size(width = 32.dp, height = 56.dp)
+                                            .testTag("detail_drag_handle_${rx.exerciseId}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DragIndicator,
+                                            contentDescription = "Drag to reorder ${rx.name}",
+                                            tint = if (isDragging) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Image(
+                                    painter = painterResource(
+                                        id = drawableForExercise(
+                                            exerciseId = rx.exerciseId,
+                                            exerciseName = rx.name,
+                                            primaryMuscle = rx.primaryMuscle,
+                                            fallbackKey = rx.thumbnailKey
+                                        )
+                                    ),
+                                    contentDescription = rx.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rx.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Edit Sets & Reps") },
-                                        onClick = {
-                                            menuOpen = false
-                                            editingPrescriptionIdx = index
-                                        }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = rx.repRangeLabel(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (index > 0) {
+                                    Text(
+                                        text = "${rx.primaryMuscle} • Rest ${formatDurationTimer(rx.restSeconds)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Box {
+                                    IconButton(
+                                        onClick = { menuOpen = true },
+                                        modifier = Modifier.testTag("detail_exercise_menu_${rx.exerciseId}")
+                                    ) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Exercise options")
+                                    }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                         DropdownMenuItem(
-                                            text = { Text("Move Up") },
+                                            text = { Text("Form Guide & Video") },
                                             onClick = {
                                                 menuOpen = false
-                                                val list = day.exercises.toMutableList()
-                                                val item = list.removeAt(index)
-                                                list.add(index - 1, item)
+                                                onOpenExerciseGuide(rx.exerciseId, rx.name)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Edit Sets & Reps") },
+                                            onClick = {
+                                                menuOpen = false
+                                                editingPrescriptionIdx = index
+                                            }
+                                        )
+                                        if (index > 0) {
+                                            DropdownMenuItem(
+                                                text = { Text("Move Up") },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    val moved = ExerciseReorderHelper.moveItem(localExercises, index, index - 1)
+                                                    localExercises = moved
+                                                    onUpdateDay(day.copy(exercises = moved))
+                                                }
+                                            )
+                                        }
+                                        if (index < localExercises.lastIndex) {
+                                            DropdownMenuItem(
+                                                text = { Text("Move Down") },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    val moved = ExerciseReorderHelper.moveItem(localExercises, index, index + 1)
+                                                    localExercises = moved
+                                                    onUpdateDay(day.copy(exercises = moved))
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Remove Exercise", color = MaterialTheme.colorScheme.error) },
+                                            onClick = {
+                                                menuOpen = false
+                                                val list = localExercises.toMutableList().apply { removeAt(index) }
+                                                localExercises = list
                                                 onUpdateDay(day.copy(exercises = list))
                                             }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Remove Exercise", color = MaterialTheme.colorScheme.error) },
-                                        onClick = {
-                                            menuOpen = false
-                                            val list = day.exercises.toMutableList().apply { removeAt(index) }
-                                            onUpdateDay(day.copy(exercises = list))
-                                        }
-                                    )
                                 }
                             }
                         }
@@ -515,7 +640,9 @@ fun WorkoutDetailScreen(
                     thumbnailKey = def.thumbnailKey,
                     notes = def.notes
                 )
-                onUpdateDay(day.copy(exercises = day.exercises + rx))
+                val updatedList = localExercises + rx
+                localExercises = updatedList
+                onUpdateDay(day.copy(exercises = updatedList))
                 showAddExerciseDialog = false
             },
             onCreateAndPick = { newDef ->
@@ -532,7 +659,9 @@ fun WorkoutDetailScreen(
                     thumbnailKey = newDef.thumbnailKey,
                     notes = newDef.notes
                 )
-                onUpdateDay(day.copy(exercises = day.exercises + rx))
+                val updatedList = localExercises + rx
+                localExercises = updatedList
+                onUpdateDay(day.copy(exercises = updatedList))
                 showAddExerciseDialog = false
             },
             onDismiss = { showAddExerciseDialog = false }
@@ -553,7 +682,7 @@ fun WorkoutDetailScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    onUpdateDay(day.copy(title = title.ifBlank { day.title }, focusSubtitle = subtitle))
+                    onUpdateDay(day.copy(title = title.ifBlank { day.title }, focusSubtitle = subtitle, exercises = localExercises))
                     showEditTitleDialog = false
                 }) { Text("Save") }
             },
@@ -562,7 +691,7 @@ fun WorkoutDetailScreen(
     }
 
     editingPrescriptionIdx?.let { idx ->
-        val current = day.exercises.getOrNull(idx)
+        val current = localExercises.getOrNull(idx)
         if (current != null) {
             var sets by remember(current) { mutableStateOf(current.targetSets.toString()) }
             var minR by remember(current) { mutableStateOf(current.minReps.toString()) }
@@ -589,7 +718,8 @@ fun WorkoutDetailScreen(
                             maxReps = (maxR.toIntOrNull() ?: 12).coerceIn(1, 60),
                             restSeconds = (rest.toIntOrNull() ?: 120).coerceIn(15, 600)
                         )
-                        val list = day.exercises.toMutableList().apply { set(idx, updated) }
+                        val list = localExercises.toMutableList().apply { set(idx, updated) }
+                        localExercises = list
                         onUpdateDay(day.copy(exercises = list))
                         editingPrescriptionIdx = null
                     }) { Text("Save") }

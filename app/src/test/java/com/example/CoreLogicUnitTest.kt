@@ -1377,6 +1377,60 @@ class CoreLogicUnitTest {
         )
         assertEquals(20 * 60, afterSecondGap)
     }
+
+    @Test
+    fun `exercise reorder helper moves items safely and aligns program templates without losing prescriptions`() {
+        val original = listOf("Bench Press", "Barbell Row", "Incline DB Press", "Lat Pulldown")
+
+        assertEquals(
+            listOf("Incline DB Press", "Bench Press", "Barbell Row", "Lat Pulldown"),
+            com.example.data.ExerciseReorderHelper.moveItem(original, fromIndex = 2, toIndex = 0)
+        )
+        assertEquals(
+            listOf("Barbell Row", "Incline DB Press", "Bench Press", "Lat Pulldown"),
+            com.example.data.ExerciseReorderHelper.moveItem(original, fromIndex = 0, toIndex = 2)
+        )
+
+        assertEquals(original, com.example.data.ExerciseReorderHelper.moveItem(original, -1, 2))
+        assertEquals(original, com.example.data.ExerciseReorderHelper.moveItem(original, 0, 99))
+        assertEquals(original, com.example.data.ExerciseReorderHelper.moveItem(original, 1, 1))
+
+        val template = listOf(
+            ExercisePrescription(exerciseId = "ex_bench", name = "Bench Press", primaryMuscle = "Chest"),
+            ExercisePrescription(exerciseId = "ex_row", name = "Barbell Row", primaryMuscle = "Back"),
+            ExercisePrescription(exerciseId = "ex_ohp", name = "Overhead Press", primaryMuscle = "Shoulders"),
+            ExercisePrescription(exerciseId = "ex_curl", name = "Hammer Curls", primaryMuscle = "Biceps")
+        )
+        val reorderedActiveKeys = listOf(
+            "ex_ohp" to "Overhead Press",
+            "ex_adhoc_fly" to "Cable Fly",
+            "ex_bench" to "Bench Press",
+            "" to "barbell row"
+        )
+        assertTrue(
+            com.example.data.ExerciseReorderHelper.hasTemplateOrderChanged(template, reorderedActiveKeys)
+        )
+        val aligned = com.example.data.ExerciseReorderHelper.reorderPrescriptionsToMatch(template, reorderedActiveKeys)
+        assertEquals(
+            listOf("ex_ohp", "ex_bench", "ex_row", "ex_curl"),
+            aligned.map { it.exerciseId }
+        )
+        assertFalse(
+            com.example.data.ExerciseReorderHelper.hasTemplateOrderChanged(
+                template,
+                template.map { it.exerciseId to it.name }
+            )
+        )
+
+        val keysBefore = com.example.data.ExerciseReorderHelper.stableExerciseKeys(
+            listOf("ex_a" to "A", "ex_b" to "B", "ex_a" to "A")
+        )
+        assertEquals(listOf("ex_a#0", "ex_b#0", "ex_a#1"), keysBefore)
+        val keysSwapped = com.example.data.ExerciseReorderHelper.stableExerciseKeys(
+            listOf("ex_b" to "B", "ex_a" to "A")
+        )
+        assertEquals(listOf("ex_b#0", "ex_a#0"), keysSwapped)
+    }
 }
 
 

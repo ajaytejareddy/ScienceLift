@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -116,6 +118,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffortLevel
 import com.example.data.ExerciseDefinition
+import com.example.data.ExerciseReorderHelper
 import com.example.data.ProgressionDirection
 import com.example.data.ProgressionSource
 import com.example.data.RecoveryZone
@@ -163,7 +166,10 @@ fun ActiveWorkoutScreen(
     onStartRest: (Int, String) -> Unit,
     onAdjustRest: (Int) -> Unit,
     onStopRest: () -> Unit,
-    onOpenExerciseGuide: (String, String) -> Unit
+    onOpenExerciseGuide: (String, String) -> Unit,
+    canSaveOrderToProgram: Boolean = false,
+    differsFromProgramTemplate: Boolean = false,
+    onReorderExercises: (List<LoggedExerciseDraft>, Boolean) -> Unit = { _, _ -> }
 ) {
     BackHandler(enabled = !isSaving) { onMinimize() }
 
@@ -173,6 +179,7 @@ fun ActiveWorkoutScreen(
     var showPartialFinishConfirm by remember { mutableStateOf(false) }
     var showCheckInSheet by remember { mutableStateOf(false) }
     var showAddExercise by remember { mutableStateOf(false) }
+    var showReorderSheet by remember { mutableStateOf(false) }
     var effortPickerTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var overloadDialogTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var appliedTargetEvent by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
@@ -284,7 +291,7 @@ fun ActiveWorkoutScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Completion Progress Bar (5/5)
+            // Completion Progress Bar (5/5) + Quick Reorder Action
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -306,6 +313,45 @@ fun ActiveWorkoutScreen(
                     style = MonoMetricSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (draft.exercises.size > 1) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !isSaving) {
+                                dismissKeyboard()
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                effortPickerTarget = null
+                                overloadDialogTarget = null
+                                appliedTargetEvent = null
+                                showReorderSheet = true
+                            }
+                            .testTag("active_reorder_exercises_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapVert,
+                                contentDescription = "Reorder exercises",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Reorder",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
             }
 
             // Readiness & On-Demand Progressive Overload Strip (live sessions only)
@@ -350,75 +396,80 @@ fun ActiveWorkoutScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val stableExerciseKeys = ExerciseReorderHelper.stableExerciseKeys(
+                draft.exercises.map { it.exerciseId to it.name }
+            )
             itemsIndexed(
                 items = draft.exercises,
-                key = { exIndex, ex -> "${ex.exerciseId}_$exIndex" }
+                key = { exIndex, _ -> stableExerciseKeys.getOrElse(exIndex) { "ex_$exIndex" } }
             ) { exIndex, ex ->
-                ActiveExerciseAccordionCard(
-                    exerciseIndex = exIndex,
-                    exercise = ex,
-                    unitSystem = unitSystem,
-                    isBackdated = draft.isBackdated,
-                    appliedTargetEvent = appliedTargetEvent,
-                    onToggleExpand = {
-                        dismissKeyboard()
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onToggleExpand(exIndex)
-                    },
-                    onUpdateNotes = { onUpdateNotes(exIndex, it) },
-                    onUpdateSet = { setIdx, weightLbs, reps -> onUpdateSet(exIndex, setIdx, weightLbs, reps) },
-                    onEffortCheckClick = { setIdx ->
-                        dismissKeyboard()
-                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        effortPickerTarget = exIndex to setIdx
-                    },
-                    onInspectOverload = { setIdx ->
-                        dismissKeyboard()
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        overloadDialogTarget = exIndex to setIdx
-                    },
-                    onAddSet = {
-                        dismissKeyboard()
-                        onAddSet(exIndex)
-                    },
-                    onToggleWarmupExpand = {
-                        dismissKeyboard()
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onToggleWarmupExpand(exIndex)
-                    },
-                    onAddWarmupSet = {
-                        dismissKeyboard()
-                        onAddWarmupSet(exIndex)
-                    },
-                    onGenerateWarmupRamp = {
-                        dismissKeyboard()
-                        onGenerateWarmupRamp(exIndex)
-                    },
-                    onUpdateWarmupSet = { wIdx, weightLbs, reps -> onUpdateWarmupSet(exIndex, wIdx, weightLbs, reps) },
-                    onToggleWarmupComplete = { wIdx ->
-                        dismissKeyboard()
-                        val wasCompleted = ex.warmupSets.getOrNull(wIdx)?.completed == true
-                        val feedback = when {
-                            wasCompleted -> HapticFeedbackConstants.CLOCK_TICK
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> HapticFeedbackConstants.CONFIRM
-                            else -> HapticFeedbackConstants.CONTEXT_CLICK
+                Box(modifier = Modifier.animateItem()) {
+                    ActiveExerciseAccordionCard(
+                        exerciseIndex = exIndex,
+                        exercise = ex,
+                        unitSystem = unitSystem,
+                        isBackdated = draft.isBackdated,
+                        appliedTargetEvent = appliedTargetEvent,
+                        onToggleExpand = {
+                            dismissKeyboard()
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onToggleExpand(exIndex)
+                        },
+                        onUpdateNotes = { onUpdateNotes(exIndex, it) },
+                        onUpdateSet = { setIdx, weightLbs, reps -> onUpdateSet(exIndex, setIdx, weightLbs, reps) },
+                        onEffortCheckClick = { setIdx ->
+                            dismissKeyboard()
+                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            effortPickerTarget = exIndex to setIdx
+                        },
+                        onInspectOverload = { setIdx ->
+                            dismissKeyboard()
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            overloadDialogTarget = exIndex to setIdx
+                        },
+                        onAddSet = {
+                            dismissKeyboard()
+                            onAddSet(exIndex)
+                        },
+                        onToggleWarmupExpand = {
+                            dismissKeyboard()
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onToggleWarmupExpand(exIndex)
+                        },
+                        onAddWarmupSet = {
+                            dismissKeyboard()
+                            onAddWarmupSet(exIndex)
+                        },
+                        onGenerateWarmupRamp = {
+                            dismissKeyboard()
+                            onGenerateWarmupRamp(exIndex)
+                        },
+                        onUpdateWarmupSet = { wIdx, weightLbs, reps -> onUpdateWarmupSet(exIndex, wIdx, weightLbs, reps) },
+                        onToggleWarmupComplete = { wIdx ->
+                            dismissKeyboard()
+                            val wasCompleted = ex.warmupSets.getOrNull(wIdx)?.completed == true
+                            val feedback = when {
+                                wasCompleted -> HapticFeedbackConstants.CLOCK_TICK
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> HapticFeedbackConstants.CONFIRM
+                                else -> HapticFeedbackConstants.CONTEXT_CLICK
+                            }
+                            view.performHapticFeedback(feedback)
+                            onToggleWarmupComplete(exIndex, wIdx)
+                        },
+                        onRemoveWarmupSet = { wIdx ->
+                            dismissKeyboard()
+                            onRemoveWarmupSet(exIndex, wIdx)
+                        },
+                        onStartRest = {
+                            dismissKeyboard()
+                            onStartRest(ex.restSeconds, ex.name)
+                        },
+                        onOpenFormGuide = {
+                            dismissKeyboard()
+                            onOpenExerciseGuide(ex.exerciseId, ex.name)
                         }
-                        view.performHapticFeedback(feedback)
-                        onToggleWarmupComplete(exIndex, wIdx)
-                    },
-                    onRemoveWarmupSet = { wIdx ->
-                        dismissKeyboard()
-                        onRemoveWarmupSet(exIndex, wIdx)
-                    },
-                    onStartRest = {
-                        dismissKeyboard()
-                        onStartRest(ex.restSeconds, ex.name)
-                    },
-                    onOpenFormGuide = {
-                        dismissKeyboard()
-                        onOpenExerciseGuide(ex.exerciseId, ex.name)
-                    }
-                )
+                    )
+                }
             }
 
             item {
@@ -726,6 +777,24 @@ fun ActiveWorkoutScreen(
                 onDismiss = { overloadDialogTarget = null }
             )
         }
+    }
+
+    if (showReorderSheet) {
+        ReorderActiveExercisesSheet(
+            dayTitle = draft.title,
+            exercises = draft.exercises,
+            canSaveToProgram = canSaveOrderToProgram,
+            differsFromProgramTemplate = differsFromProgramTemplate,
+            onDismiss = { showReorderSheet = false },
+            onApplyOrder = { reordered, saveToProgram ->
+                dismissKeyboard()
+                effortPickerTarget = null
+                overloadDialogTarget = null
+                appliedTargetEvent = null
+                onReorderExercises(reordered, saveToProgram)
+                showReorderSheet = false
+            }
+        )
     }
 }
 

@@ -4,6 +4,13 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [1.5.4] - Smooth Exercise Reordering (Template & Mid-Workout)
+
+### Added
+- **Smooth Drag-and-Drop Exercise Reordering on Workout Detail:** Grab any exercise's left grip handle (or hold & drag anywhere on a card) for instant, haptic-guided reordering — plus **Move Up** and **Move Down** options in each exercise's menu. Changes automatically save privately to your personal weekly split in Firestore.
+- **Mid-Workout Reorder Sheet (`⇅ Reorder`):** Tap **Reorder** right on the sticky workout header whenever a bench, rack, or cable machine is occupied to rearrange your session via drag-and-drop or one-tap **Up/Down** arrows without losing any logged sets, warm-ups, rest timers, notes, or AI overload targets.
+- **Optional "Save order to my split" Toggle:** Choose whether a mid-workout reorder applies **just for today** or also updates your personal program template for future weeks.
+
 ## [1.5.3] - Smarter Offline Progressive Overload Calculations
 
 ### Improved
