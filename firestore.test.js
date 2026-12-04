@@ -215,6 +215,38 @@ test("UserProfile: allowlisted owner create/update works; cross-user, future tim
     })
   );
 
+  // Optional training & gym equipment preferences update succeeds
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).update({
+      experienceLevel: "INTERMEDIATE",
+      equipmentPreset: "DUMBBELLS_BENCH",
+      availableEquipment: ["DUMBBELLS", "BENCH", "BODYWEIGHT"],
+      preferredDurationMinutes: 60,
+      injuryAreas: ["SHOULDERS"],
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Invalid equipment preset, out-of-range duration, or oversized lists are rejected
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      equipmentPreset: "INVALID_PRESET",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      preferredDurationMinutes: 500,
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      injuryAreas: ["A", "B", "C", "D", "E", "F", "G"],
+      updatedAt: pastDate(800),
+    })
+  );
+
   // Shadow/ghost field rejected
   await assertFails(
     alice.collection("users").doc(ALICE_UID).update({

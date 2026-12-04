@@ -4,6 +4,19 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [2.0.0] - Smart Program Recommender, Gym Equipment Engine & Biomechanical Exercise Swapping
+
+### Added
+- **Guided Program Recommender Wizard:** Answer quick step-by-step questions — including an optional 30-second Experience Level Assessment, Goal, Weekly Availability (Sun–Sat), Days/Week, Session Duration (30 or 60 min), Body Focus, Workout Style, **Gym Equipment** (presets + granular gear chips), and Joint/Injury Sensitivity — to receive ranked split recommendations with an interactive Plan Preview and 1-tap inline exercise swaps.
+- **Gym Equipment Presets & Live Split Adaptation:** Choose from *Full Commercial Gym*, *Bench + Dumbbells*, *Barbell & Rack*, *Cables Only*, or *Bodyweight / Minimal* (plus individual gear toggles) and adapt any existing split to match your equipment with zero duplicate exercises.
+- **Biomechanical Exercise Swapping (`⇄ Swap Exercise`):** Swap exercises on **Workout Detail**, **mid-workout** (with an optional *"Also update my split permanently"* toggle and completed-sets warning), or inside the **Wizard Preview**. Instant offline 0–100% biomechanical matching preserves target muscle sub-region, movement pattern, and resistance profile — plus an optional *"Ask AI Coach for More Alternatives"* button that persists AI-suggested exercises directly to your library.
+- **Profile → Programs Hub & Upgraded Program Switcher:** Switch between **Settings** and **Programs** right in the Profile tab to manage your active split, gym equipment, saved programs (with safe delete confirmation), guided program recommendations, or custom splits built from scratch — with quick shortcuts also added to the Workout tab's Program Switcher.
+- **Curated ~96-Exercise Catalog & Animated Pose Reference:** Expanded the zero-duplicate built-in catalog with full preset parity across Barbell, Dumbbells, Cables, Machines, Bands, and Bodyweight, complete with Coil-cached open-source HTTPS pose thumbnails and an animated Start ↔ Finish pose demo card on Form Guides.
+
+### Fixed & Improved
+- **Crash-Free Form Video Player:** Replaced eager WebView loading on the Exercise Form Guide screen with an instant click-to-play YouTube thumbnail card, software-layer emulator protection, important renderer priority, and safe single-destroy recovery that seamlessly falls back to YouTube if a renderer fails.
+- **State Preservation & Strict Equipment Parity:** Kept Wizard Preview and Active Workout state mounted when opening Exercise Form Guides, guaranteed zero unowned-equipment leaks across all equipment presets and split lengths, and ensured zero duplicate lifts during multi-exercise equipment adaptation.
+
 ## [1.5.4] - Smooth Exercise Reordering (Template & Mid-Workout)
 
 ### Added

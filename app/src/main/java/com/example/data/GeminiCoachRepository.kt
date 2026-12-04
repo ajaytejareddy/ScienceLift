@@ -43,6 +43,16 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+data class AiSwapSuggestion(
+    val name: String,
+    val primaryMuscle: String,
+    val equipment: String,
+    val matchScore: Int,
+    val reason: String,
+    val unilateral: Boolean,
+    val notes: String
+)
+
 class GeminiCoachRepository {
 
     private val reviewSchema = Schema.obj(
@@ -146,6 +156,33 @@ class GeminiCoachRepository {
 
     private val fallbackOverloadModel by lazy {
         createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, sessionOverloadSchema, outputTokenLimit = 8192)
+    }
+
+    private val swapAlternativesSchema = Schema.obj(
+        properties = mapOf(
+            "suggestions" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "name" to Schema.string(description = "Clear canonical exercise name (max 60 chars)"),
+                        "primaryMuscle" to Schema.string(description = "Primary muscle targeted (Chest, Back, Shoulders, Quadriceps, Hamstrings, Glutes, Biceps, Triceps, Abs, or Calves)"),
+                        "equipment" to Schema.string(description = "Primary equipment label (Barbell, Dumbbell, Cable, Machine, Bodyweight, Kettlebell, or Bands)"),
+                        "matchScore" to Schema.integer(description = "Biomechanical similarity score from 70 to 99"),
+                        "reason" to Schema.string(description = "Short biomechanical explanation of how it places strain on the same muscle/angle (max 95 chars)"),
+                        "unilateral" to Schema.boolean(description = "True if performed one side at a time"),
+                        "notes" to Schema.string(description = "1-sentence setup/form cue (max 140 chars)")
+                    )
+                ),
+                description = "3 to 4 biomechanically equivalent exercise alternatives"
+            )
+        )
+    )
+
+    private val primarySwapModel by lazy {
+        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, swapAlternativesSchema, outputTokenLimit = 4096)
+    }
+
+    private val fallbackSwapModel by lazy {
+        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, swapAlternativesSchema, outputTokenLimit = 4096)
     }
 
     private val primaryCoachChatModel by lazy {
@@ -524,6 +561,82 @@ class GeminiCoachRepository {
             Log.e(AI_TAG, "Workout overload boost failed", e)
             val enriched = enrichAppCheckError(e)
             Result.failure(Exception(enriched.localizedMessage ?: "Failed to generate AI progressive overload targets."))
+        }
+    }
+
+    suspend fun suggestSwapAlternatives(
+        currentExercise: ExerciseDefinition,
+        subRegionLabel: String,
+        movementPatternLabel: String,
+        availableEquipment: Set<EquipmentItem>,
+        injuryAreas: Set<InjuryArea>,
+        excludedNames: Set<String>
+    ): Result<List<AiSwapSuggestion>> {
+        return try {
+            val gearText = availableEquipment.joinToString(", ") { it.label }.ifBlank { "Bodyweight" }
+            val injuryText = if (injuryAreas.isEmpty()) "None" else injuryAreas.joinToString(", ") { it.label }
+            val excludedText = excludedNames.take(15).joinToString(", ").ifBlank { currentExercise.name }
+
+            val prompt = buildString {
+                appendLine("You are ScienceLift Biomechanics Coach.")
+                appendLine("Suggest 3 to 4 biomechanically equivalent alternative exercises that place mechanical tension on the exact same muscle fibers.")
+                appendLine("Current Exercise to Replace: ${currentExercise.name}")
+                appendLine("Primary Muscle: ${currentExercise.primaryMuscle}")
+                appendLine("Target Sub-Region: $subRegionLabel")
+                appendLine("Movement Pattern: $movementPatternLabel")
+                appendLine("User's Available Equipment: $gearText")
+                appendLine("Joint Sensitivities / Injuries to Respect: $injuryText")
+                appendLine("Exercises ALREADY in the workout or already shown (DO NOT suggest these or close duplicates): $excludedText")
+                appendLine("Rules:")
+                appendLine("1. Every suggestion MUST be performable using ONLY the user's available equipment.")
+                appendLine("2. Never suggest an exercise from the excluded list or a renamed duplicate of the current exercise.")
+                appendLine("3. Keep reason concise and grounded in line of pull, resistance profile, and muscle region.")
+            }
+
+            val jsonText = streamStructuredJson(
+                primary = primarySwapModel,
+                fallback = fallbackSwapModel,
+                prompt = prompt
+            )
+            if (jsonText.isBlank()) {
+                return Result.failure(IllegalStateException("Gemini returned an empty swap list."))
+            }
+
+            val json = JSONObject(jsonText)
+            val arr = json.optJSONArray("suggestions")
+            val results = mutableListOf<AiSwapSuggestion>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val name = obj.optString("name", "").trim().take(70)
+                    if (name.isBlank()) continue
+                    results.add(
+                        AiSwapSuggestion(
+                            name = name,
+                            primaryMuscle = obj.optString("primaryMuscle", currentExercise.primaryMuscle).trim().ifBlank { currentExercise.primaryMuscle }.take(40),
+                            equipment = obj.optString("equipment", "Dumbbell").trim().ifBlank { "Dumbbell" }.take(30),
+                            matchScore = obj.optInt("matchScore", 88).coerceIn(65, 99),
+                            reason = obj.optString("reason", "Targets the same muscle sub-region.").trim().take(120),
+                            unilateral = obj.optBoolean("unilateral", false),
+                            notes = obj.optString("notes", "").trim().take(200)
+                        )
+                    )
+                }
+            }
+            if (results.isEmpty()) {
+                Result.failure(IllegalStateException("No new AI alternatives were returned."))
+            } else {
+                Result.success(results)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(AI_TAG, "AI swap suggestion timed out after fallback", e)
+            Result.failure(Exception("AI Coach timed out. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AI_TAG, "AI swap suggestion failed", e)
+            val enriched = enrichAppCheckError(e)
+            Result.failure(Exception(enriched.localizedMessage ?: "Failed to fetch AI exercise alternatives."))
         }
     }
 }

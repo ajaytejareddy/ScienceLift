@@ -17,27 +17,37 @@ import com.google.firebase.auth.auth
 import com.google.firebase.Timestamp
 import java.util.Calendar
 import java.util.UUID
+import com.example.data.EquipmentItem
+import com.example.data.EquipmentPreset
+import com.example.data.ExerciseCatalogData
 import com.example.data.ExerciseDefinition
+import com.example.data.ExerciseFormGuides
 import com.example.data.ExercisePrescription
+import com.example.data.ExerciseSwapEngine
+import com.example.data.ExperienceLevel
 import com.example.data.FitnessGoal
 import com.example.data.GeminiCoachRepository
 import com.example.data.HealthConnectAvailability
 import com.example.data.HealthConnectManager
 import com.example.data.HealthConnectUiState
+import com.example.data.InjuryArea
 import com.example.data.LoggedExercise
 import com.example.data.LoggedSet
 import com.example.data.NotificationHelper
 import com.example.data.PreferencesRepository
+import com.example.data.ProgramGeneratorEngine
 import com.example.data.ProgressionSource
 import com.example.data.ProgressiveOverloadEngine
 import com.example.data.RecoveryZone
 import com.example.data.RestTimerNotificationCommand
 import com.example.data.ScienceLiftRepository
 import com.example.data.StarterCatalog
+import com.example.data.SwapCandidate
 import com.example.data.TargetMuscleShare
 import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
 import com.example.data.UserProfile
+import com.example.data.WizardInputState
 import com.example.data.WorkoutProgram
 import com.example.data.WorkoutSession
 import com.example.data.currentWeekKey
@@ -140,9 +150,21 @@ class TrainingViewModel(
         else observeWithRetry("Failed to load workout programs") { repo!!.observePrograms() }
 
     val exercisesState: StateFlow<UiState<List<ExerciseDefinition>>> =
-        if (isDemoMode) _demoExercises.map<List<ExerciseDefinition>, UiState<List<ExerciseDefinition>>> { UiState.Success(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(_demoExercises.value))
-        else observeWithRetry("Failed to load exercise library") { repo!!.observeExercises() }
+        if (isDemoMode) _demoExercises
+            .map<List<ExerciseDefinition>, UiState<List<ExerciseDefinition>>> { list ->
+                UiState.Success(ExerciseCatalogData.mergeWithUserCatalog("demo_local", list))
+            }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000L),
+                UiState.Success(ExerciseCatalogData.mergeWithUserCatalog("demo_local", _demoExercises.value))
+            )
+        else observeWithRetry("Failed to load exercise library") {
+            repo!!.observeExercises().map { userDocs ->
+                val uid = Firebase.auth.currentUser?.uid.orEmpty()
+                ExerciseCatalogData.mergeWithUserCatalog(uid, userDocs)
+            }
+        }
 
     val workoutsState: StateFlow<UiState<List<WorkoutSession>>> =
         if (isDemoMode) _demoWorkouts.map<List<WorkoutSession>, UiState<List<WorkoutSession>>> { UiState.Success(it) }
@@ -221,6 +243,16 @@ class TrainingViewModel(
 
     private val _coachHistory = MutableStateFlow<List<Pair<Boolean, String>>>(emptyList())
     val coachHistory: StateFlow<List<Pair<Boolean, String>>> = _coachHistory.asStateFlow()
+
+    private val _aiSwapLoading = MutableStateFlow(false)
+    val aiSwapLoading: StateFlow<Boolean> = _aiSwapLoading.asStateFlow()
+
+    private val _aiSwapError = MutableStateFlow<String?>(null)
+    val aiSwapError: StateFlow<String?> = _aiSwapError.asStateFlow()
+
+    private val _aiSwapTargetKey = MutableStateFlow("")
+    private val _aiSwapCandidates = MutableStateFlow<List<SwapCandidate>>(emptyList())
+    val aiSwapCandidates: StateFlow<List<SwapCandidate>> = _aiSwapCandidates.asStateFlow()
 
     private val aiQuotaDayTick = MutableStateFlow(0)
 
@@ -593,8 +625,16 @@ class TrainingViewModel(
         reminderEnabled: Boolean? = null,
         reminderHour: Int? = null,
         reminderMinute: Int? = null,
-        reminderDays: List<String>? = null
+        reminderDays: List<String>? = null,
+        experienceLevel: ExperienceLevel? = null,
+        equipmentPreset: EquipmentPreset? = null,
+        availableEquipment: Set<EquipmentItem>? = null,
+        preferredDurationMinutes: Int? = null,
+        injuryAreas: Set<InjuryArea>? = null
     ) {
+        val equipmentNames = availableEquipment?.map { it.name }
+        val injuryNames = injuryAreas?.map { it.name }
+
         if (isDemoMode) {
             _demoProfile.update { current ->
                 current.copy(
@@ -604,7 +644,12 @@ class TrainingViewModel(
                     reminderEnabled = reminderEnabled ?: current.reminderEnabled,
                     reminderHour = reminderHour ?: current.reminderHour,
                     reminderMinute = reminderMinute ?: current.reminderMinute,
-                    reminderDays = reminderDays ?: current.reminderDays
+                    reminderDays = reminderDays ?: current.reminderDays,
+                    experienceLevel = experienceLevel?.name ?: current.experienceLevel,
+                    equipmentPreset = equipmentPreset?.name ?: current.equipmentPreset,
+                    availableEquipment = equipmentNames ?: current.availableEquipment,
+                    preferredDurationMinutes = preferredDurationMinutes ?: current.preferredDurationMinutes,
+                    injuryAreas = injuryNames ?: current.injuryAreas
                 )
             }
             if (reminderEnabled != null || reminderHour != null || reminderMinute != null || reminderDays != null || activeProgramId != null) {
@@ -625,7 +670,18 @@ class TrainingViewModel(
         }
         viewModelScope.launch {
             val res = repo!!.updateProfilePreferences(
-                goal, activeProgramId, unitSystem, reminderEnabled, reminderHour, reminderMinute, reminderDays
+                goal = goal,
+                activeProgramId = activeProgramId,
+                unitSystem = unitSystem,
+                reminderEnabled = reminderEnabled,
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
+                reminderDays = reminderDays,
+                experienceLevel = experienceLevel,
+                equipmentPreset = equipmentPreset,
+                availableEquipment = equipmentNames,
+                preferredDurationMinutes = preferredDurationMinutes,
+                injuryAreas = injuryNames
             )
             if (res.isSuccess) {
                 if (reminderEnabled != null || reminderHour != null || reminderMinute != null || reminderDays != null || activeProgramId != null) {
@@ -651,6 +707,166 @@ class TrainingViewModel(
             } else {
                 _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to update settings"
             }
+        }
+    }
+
+    fun activateGeneratedProgram(program: WorkoutProgram, input: WizardInputState) {
+        val normalizedDays = program.days.map { recalculateMuscles(it) }
+        val dayTitles = normalizedDays.associate { it.dayKey to it.title }
+        val equipmentNames = (input.availableEquipment + EquipmentItem.BODYWEIGHT).map { it.name }
+        val injuryNames = input.injuryAreas.map { it.name }
+
+        if (isDemoMode) {
+            val newId = "demo_prog_${UUID.randomUUID().toString().take(8)}"
+            val saved = program.copy(
+                id = newId,
+                userId = "demo_local",
+                days = normalizedDays,
+                custom = true
+            )
+            _demoPrograms.update { it + saved }
+            _demoProfile.update {
+                it.copy(
+                    activeProgramId = newId,
+                    goal = input.goal.name,
+                    experienceLevel = input.experienceLevel.name,
+                    equipmentPreset = input.equipmentPreset.name,
+                    availableEquipment = equipmentNames,
+                    preferredDurationMinutes = input.durationMinutes,
+                    injuryAreas = injuryNames
+                )
+            }
+            NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
+            _statusMessage.value = "Activated ${saved.name}"
+            return
+        }
+        viewModelScope.launch {
+            val prof = (userProfileState.value as? UiState.Success)?.data
+            val toSave = program.copy(
+                userId = prof?.userId.orEmpty(),
+                days = normalizedDays,
+                custom = true
+            )
+            val res = repo!!.saveProgram(toSave, isNew = true)
+            if (res.isSuccess) {
+                val newId = res.getOrThrow()
+                repo.updateProfilePreferences(
+                    goal = input.goal,
+                    activeProgramId = newId,
+                    experienceLevel = input.experienceLevel,
+                    equipmentPreset = input.equipmentPreset,
+                    availableEquipment = equipmentNames,
+                    preferredDurationMinutes = input.durationMinutes,
+                    injuryAreas = injuryNames
+                )
+                NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
+                _statusMessage.value = "Activated ${toSave.name}"
+            } else {
+                _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to activate generated program"
+            }
+        }
+    }
+
+    fun adaptProgramToEquipment(
+        programId: String,
+        equipment: Set<EquipmentItem>,
+        injuries: Set<InjuryArea>
+    ) {
+        val allPrograms = (programsState.value as? UiState.Success)?.data.orEmpty()
+        val target = allPrograms.firstOrNull { it.id == programId } ?: activeProgram.value ?: return
+        val catalog = (exercisesState.value as? UiState.Success)?.data
+            ?: ExerciseCatalogData.allExerciseDefinitions(currentDraftOwnerUid())
+        val (adapted, swappedCount) = ProgramGeneratorEngine.adaptProgramToEquipment(
+            program = target,
+            availableEquipment = equipment,
+            injuryAreas = injuries,
+            catalog = catalog
+        )
+        if (swappedCount == 0) {
+            _statusMessage.value = "${target.name} already fits your gym equipment"
+            return
+        }
+        if (isDemoMode) {
+            _demoPrograms.update { list -> list.map { if (it.id == target.id) adapted else it } }
+            _statusMessage.value = "Adapted $swappedCount exercise${if (swappedCount == 1) "" else "s"} to your equipment"
+            return
+        }
+        viewModelScope.launch {
+            val res = repo!!.saveProgram(adapted, isNew = false)
+            _statusMessage.value = if (res.isSuccess) {
+                "Adapted $swappedCount exercise${if (swappedCount == 1) "" else "s"} to your equipment"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to adapt program"
+            }
+        }
+    }
+
+    fun swapExerciseInTemplate(
+        dayKey: String,
+        exerciseIndex: Int,
+        replacement: ExerciseDefinition
+    ) {
+        val current = activeProgram.value ?: return
+        val targetDay = current.days.firstOrNull { it.dayKey == dayKey } ?: return
+        if (exerciseIndex !in targetDay.exercises.indices) return
+        val oldRx = targetDay.exercises[exerciseIndex]
+        val replacementKey = ExerciseCatalogData.canonicalKey(replacement.id, replacement.name)
+        val duplicateExists = targetDay.exercises.withIndex().any { (idx, rx) ->
+            idx != exerciseIndex && ExerciseCatalogData.canonicalKey(rx.exerciseId, rx.name) == replacementKey
+        }
+        if (duplicateExists) {
+            _statusMessage.value = "${replacement.name} is already in ${targetDay.title}"
+            return
+        }
+
+        val spec = ExerciseCatalogData.findByIdOrName(replacement.id, replacement.name)
+        val swappedRx = oldRx.copy(
+            exerciseId = replacement.id,
+            name = replacement.name,
+            primaryMuscle = replacement.primaryMuscle,
+            minReps = spec?.defaultMinReps ?: oldRx.minReps,
+            maxReps = spec?.defaultMaxReps ?: oldRx.maxReps,
+            unilateral = replacement.unilateral,
+            restSeconds = replacement.defaultRestSeconds,
+            thumbnailKey = replacement.thumbnailKey.ifBlank { ExerciseFormGuides.anatomyKeyForMuscle(replacement.primaryMuscle) },
+            notes = replacement.notes
+        )
+        persistAiSuggestedExerciseIfNeeded(replacement)
+        val updatedDay = targetDay.copy(
+            exercises = targetDay.exercises.mapIndexed { idx, rx ->
+                if (idx == exerciseIndex) swappedRx else rx
+            }
+        )
+        updateDayInActiveProgram(
+            updatedDay = updatedDay,
+            successMessage = "Swapped to ${replacement.name}"
+        )
+    }
+
+    private fun persistAiSuggestedExerciseIfNeeded(exercise: ExerciseDefinition) {
+        if (!exercise.id.startsWith("ex_ai_")) return
+        val existing = (exercisesState.value as? UiState.Success)?.data.orEmpty()
+        val key = ExerciseCatalogData.canonicalKey(exercise.id, exercise.name)
+        if (existing.any { ExerciseCatalogData.canonicalKey(it.id, it.name) == key }) return
+
+        val safe = exercise.copy(
+            userId = currentDraftOwnerUid(),
+            name = exercise.name.trim().take(100),
+            primaryMuscle = exercise.primaryMuscle.trim().ifBlank { "Chest" }.take(40),
+            equipment = exercise.equipment.trim().ifBlank { "Dumbbell" }.take(40),
+            thumbnailKey = exercise.thumbnailKey.ifBlank { ExerciseFormGuides.anatomyKeyForMuscle(exercise.primaryMuscle) }.take(40),
+            defaultRestSeconds = exercise.defaultRestSeconds.coerceIn(15, 600),
+            notes = exercise.notes.trim().take(500),
+            custom = true
+        )
+        if (isDemoMode) {
+            _demoExercises.update { list ->
+                if (list.any { it.id == safe.id }) list else (list + safe).sortedBy { it.name }
+            }
+            return
+        }
+        viewModelScope.launch {
+            repo?.saveExercise(safe, isNew = false)
         }
     }
 
@@ -738,23 +954,24 @@ class TrainingViewModel(
         }
     }
 
-    fun updateDayInActiveProgram(updatedDay: DayTemplate) {
+    fun updateDayInActiveProgram(updatedDay: DayTemplate, successMessage: String? = null) {
         val current = activeProgram.value ?: return
         val newDays = current.days.map { if (it.dayKey == updatedDay.dayKey) recalculateMuscles(updatedDay) else it }
         val dayTitles = newDays.associate { it.dayKey to it.title }
+        val msg = successMessage ?: "Updated ${updatedDay.title}"
         if (isDemoMode) {
             _demoPrograms.update { list ->
                 list.map { if (it.id == current.id) it.copy(days = newDays) else it }
             }
             NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
-            _statusMessage.value = "Updated ${updatedDay.title}"
+            _statusMessage.value = msg
             return
         }
         viewModelScope.launch {
             val res = repo!!.saveProgram(current.copy(days = newDays), isNew = false)
             if (res.isSuccess) {
                 NotificationHelper.updateReminderDayTitles(getApplication(), dayTitles)
-                _statusMessage.value = "Updated ${updatedDay.title}"
+                _statusMessage.value = msg
             } else {
                 _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to update workout day"
             }
@@ -1613,6 +1830,265 @@ class TrainingViewModel(
                 "Exercise order saved to ${matchedDay.title}"
             } else {
                 res.exceptionOrNull()?.localizedMessage ?: "Reordered today, but failed to save split"
+            }
+        }
+    }
+
+    fun swapExerciseInActiveWorkout(
+        exerciseIndex: Int,
+        replacement: ExerciseDefinition,
+        saveToProgram: Boolean
+    ) {
+        val currentDraft = _activeDraft.value ?: return
+        if (exerciseIndex !in currentDraft.exercises.indices) return
+        val oldEx = currentDraft.exercises[exerciseIndex]
+        val replacementKey = ExerciseCatalogData.canonicalKey(replacement.id, replacement.name)
+        val duplicateInSession = currentDraft.exercises.withIndex().any { (idx, ex) ->
+            idx != exerciseIndex && ExerciseCatalogData.canonicalKey(ex.exerciseId, ex.name) == replacementKey
+        }
+        if (duplicateInSession) {
+            _statusMessage.value = "${replacement.name} is already in today's workout"
+            return
+        }
+
+        val pastWorkouts = (workoutsState.value as? UiState.Success)?.data.orEmpty()
+        val previousSessionEx = pastWorkouts
+            .flatMap { it.exercises }
+            .firstOrNull {
+                ExerciseCatalogData.canonicalKey(it.exerciseId, it.name) == replacementKey
+            }
+        val best1Rm = pastWorkouts
+            .flatMap { it.exercises }
+            .filter { ExerciseCatalogData.canonicalKey(it.exerciseId, it.name) == replacementKey }
+            .flatMap { it.sets }
+            .filter { it.completed }
+            .maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+
+        val spec = ExerciseCatalogData.findByIdOrName(replacement.id, replacement.name)
+        val targetSetsCount = oldEx.sets.size.coerceAtLeast(1)
+        val minReps = spec?.defaultMinReps ?: oldEx.targetMinReps
+        val maxReps = spec?.defaultMaxReps ?: oldEx.targetMaxReps
+        val equip = replacement.equipment.ifBlank { "Dumbbell" }
+        val prevSets = previousSessionEx?.sets.orEmpty()
+        val prevWarmups = previousSessionEx?.warmupSets.orEmpty()
+        val unitSystem = currentUnitSystem()
+
+        val overloadPlan = if (currentDraft.isBackdated) {
+            com.example.data.ExerciseOverloadPlan()
+        } else {
+            ProgressiveOverloadEngine.buildStaticExercisePlan(
+                previousSets = prevSets,
+                targetSetsCount = targetSetsCount,
+                minReps = minReps,
+                maxReps = maxReps,
+                equipment = equip,
+                primaryMuscle = replacement.primaryMuscle,
+                recoveryZone = currentDraft.recoveryZone,
+                recoveryScore = currentDraft.recoveryScore,
+                unitSystem = unitSystem
+            )
+        }
+
+        val newDraftEx = LoggedExerciseDraft(
+            exerciseId = replacement.id,
+            name = replacement.name,
+            primaryMuscle = replacement.primaryMuscle,
+            thumbnailKey = replacement.thumbnailKey.ifBlank { ExerciseFormGuides.anatomyKeyForMuscle(replacement.primaryMuscle) },
+            restSeconds = replacement.defaultRestSeconds,
+            targetRepRange = "$minReps-$maxReps reps" + if (replacement.unilateral) " per side" else "",
+            targetMinReps = minReps,
+            targetMaxReps = maxReps,
+            equipment = equip,
+            notes = previousSessionEx?.notes.orEmpty().ifBlank { replacement.notes },
+            expanded = true,
+            warmupExpanded = prevWarmups.isNotEmpty(),
+            historicalBest1Rm = best1Rm,
+            previousWarmupSets = prevWarmups,
+            warmupSets = prevWarmups.mapIndexed { wIdx, _ ->
+                LoggedSet(setNumber = wIdx + 1, weightLbs = 0.0, reps = 0, effortLevel = EffortLevel.EASY.name)
+            },
+            previousSets = prevSets,
+            sets = (1..targetSetsCount).map { setNum ->
+                LoggedSet(setNumber = setNum, weightLbs = 0.0, reps = 0, effortLevel = EffortLevel.MODERATE.name)
+            },
+            overloadSummaryHint = overloadPlan.summaryHint,
+            overloadRationale = overloadPlan.rationale,
+            overloadSource = overloadPlan.source,
+            setSuggestions = overloadPlan.setSuggestions
+        )
+
+        persistAiSuggestedExerciseIfNeeded(replacement)
+        updateActiveDraft(markActivity = true) { draft ->
+            draft ?: return@updateActiveDraft null
+            draft.copy(
+                exercises = draft.exercises.mapIndexed { idx, ex ->
+                    if (idx == exerciseIndex) newDraftEx else ex
+                }
+            )
+        }
+
+        if (!saveToProgram) {
+            _statusMessage.value = "Swapped to ${replacement.name} for today"
+            return
+        }
+
+        val allPrograms = (programsState.value as? UiState.Success)?.data.orEmpty()
+        val targetProgram = allPrograms.firstOrNull { it.id == currentDraft.programId } ?: activeProgram.value
+        val matchedDay = targetProgram?.days?.firstOrNull {
+            !it.restDay && it.dayKey.equals(currentDraft.dayKey, ignoreCase = true)
+        } ?: targetProgram?.days?.firstOrNull {
+            !it.restDay && it.title.equals(currentDraft.title, ignoreCase = true)
+        }
+        if (targetProgram == null || matchedDay == null) {
+            _statusMessage.value = "Swapped to ${replacement.name} for today"
+            return
+        }
+
+        // Match template slot by replaced exercise identity first (safe even if user reordered today's workout!)
+        val oldKey = ExerciseCatalogData.canonicalKey(oldEx.exerciseId, oldEx.name)
+        val slotIndex = matchedDay.exercises.indexOfFirst {
+            ExerciseCatalogData.canonicalKey(it.exerciseId, it.name) == oldKey
+        }.let { found ->
+            if (found >= 0) found else if (exerciseIndex in matchedDay.exercises.indices) exerciseIndex else -1
+        }
+        if (slotIndex < 0) {
+            _statusMessage.value = "Swapped to ${replacement.name} for today"
+            return
+        }
+
+        val alreadyInTemplate = matchedDay.exercises.withIndex().any { (idx, rx) ->
+            idx != slotIndex && ExerciseCatalogData.canonicalKey(rx.exerciseId, rx.name) == replacementKey
+        }
+        if (alreadyInTemplate) {
+            _statusMessage.value = "Swapped for today (${replacement.name} is already in ${matchedDay.title})"
+            return
+        }
+
+        val updatedExercises = matchedDay.exercises.mapIndexed { idx, rx ->
+            if (idx == slotIndex) {
+                rx.copy(
+                    exerciseId = replacement.id,
+                    name = replacement.name,
+                    primaryMuscle = replacement.primaryMuscle,
+                    minReps = minReps,
+                    maxReps = maxReps,
+                    unilateral = replacement.unilateral,
+                    restSeconds = replacement.defaultRestSeconds,
+                    thumbnailKey = newDraftEx.thumbnailKey,
+                    notes = replacement.notes
+                )
+            } else rx
+        }
+        val updatedDays = targetProgram.days.map { day ->
+            if (day.dayKey == matchedDay.dayKey) {
+                recalculateMuscles(day.copy(exercises = updatedExercises))
+            } else day
+        }
+        if (isDemoMode) {
+            _demoPrograms.update { list ->
+                list.map { if (it.id == targetProgram.id) it.copy(days = updatedDays) else it }
+            }
+            _statusMessage.value = "Swapped to ${replacement.name} & updated ${matchedDay.title}"
+            return
+        }
+        viewModelScope.launch {
+            val res = repo!!.saveProgram(targetProgram.copy(days = updatedDays), isNew = false)
+            _statusMessage.value = if (res.isSuccess) {
+                "Swapped to ${replacement.name} & updated ${matchedDay.title}"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Swapped today, but failed to update split"
+            }
+        }
+    }
+
+    fun clearAiSwapSuggestions() {
+        _aiSwapTargetKey.value = ""
+        _aiSwapCandidates.value = emptyList()
+        _aiSwapError.value = null
+        _aiSwapLoading.value = false
+    }
+
+    fun requestAiSwapSuggestions(
+        targetExercise: ExerciseDefinition,
+        excludedNames: Set<String>
+    ) {
+        val targetKey = ExerciseCatalogData.canonicalKey(targetExercise.id, targetExercise.name)
+        _aiSwapTargetKey.value = targetKey
+        _aiSwapError.value = null
+
+        if (isDemoMode) {
+            _aiSwapError.value = "Sign in with Google to use AI Coach swap suggestions."
+            return
+        }
+        val quota = aiUsageQuota.value
+        if (quota.dailyChatRemaining <= 0) {
+            _aiSwapError.value = "Daily AI Coach limit reached (${quota.dailyChatLimit}/day). Try again tomorrow."
+            return
+        }
+
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        val availableEquipment = profile?.resolvedEquipmentSet() ?: EquipmentPreset.FULL_GYM.items
+        val injuryAreas = profile?.resolvedInjuryAreas() ?: emptySet()
+        val bio = ExerciseSwapEngine.profileFor(targetExercise)
+
+        viewModelScope.launch {
+            _aiSwapLoading.value = true
+            val result = aiRepo.suggestSwapAlternatives(
+                currentExercise = targetExercise,
+                subRegionLabel = bio.subRegion.label,
+                movementPatternLabel = bio.movementPattern.label,
+                availableEquipment = availableEquipment,
+                injuryAreas = injuryAreas,
+                excludedNames = excludedNames + targetExercise.name
+            )
+            _aiSwapLoading.value = false
+            if (_aiSwapTargetKey.value != targetKey) return@launch
+
+            if (result.isSuccess) {
+                prefs.recordAiChatQuestion(currentDraftOwnerUid(), todayIsoDateKey())
+                refreshDailyQuota()
+                val excludedNorm = (excludedNames + targetExercise.name)
+                    .map { ExerciseFormGuides.normalizeName(it) }
+                    .toSet()
+                val catalog = (exercisesState.value as? UiState.Success)?.data.orEmpty()
+                val mapped = result.getOrThrow().mapNotNull { sug ->
+                    val norm = ExerciseFormGuides.normalizeName(sug.name)
+                    if (norm in excludedNorm) return@mapNotNull null
+                    val existingDef = catalog.firstOrNull {
+                        ExerciseFormGuides.normalizeName(it.name) == norm
+                    }
+                    val slug = norm
+                        .replace(Regex("[^a-z0-9]+"), "_")
+                        .trim('_')
+                        .ifBlank { UUID.randomUUID().toString().replace("-", "").take(10) }
+                        .take(36)
+                    val safeMuscle = sug.primaryMuscle.trim().ifBlank { targetExercise.primaryMuscle.ifBlank { "Chest" } }.take(40)
+                    val def = existingDef ?: ExerciseDefinition(
+                        id = "ex_ai_$slug",
+                        userId = currentDraftOwnerUid(),
+                        name = sug.name.trim().take(100),
+                        primaryMuscle = safeMuscle,
+                        equipment = sug.equipment.trim().ifBlank { "Dumbbell" }.take(40),
+                        unilateral = sug.unilateral,
+                        defaultRestSeconds = 90,
+                        thumbnailKey = ExerciseFormGuides.anatomyKeyForMuscle(safeMuscle).take(40),
+                        custom = true,
+                        notes = sug.notes.trim().take(500)
+                    )
+                    SwapCandidate(
+                        exercise = def,
+                        matchScore = sug.matchScore,
+                        subRegionLabel = bio.subRegion.label,
+                        movementPatternLabel = bio.movementPattern.label,
+                        matchReason = sug.reason,
+                        matchesUserEquipment = true,
+                        injuryFriendly = true,
+                        isAiSuggested = true
+                    )
+                }.distinctBy { ExerciseFormGuides.normalizeName(it.exercise.name) }
+                _aiSwapCandidates.value = mapped
+            } else {
+                _aiSwapError.value = result.exceptionOrNull()?.localizedMessage ?: "Could not fetch AI alternatives."
             }
         }
     }

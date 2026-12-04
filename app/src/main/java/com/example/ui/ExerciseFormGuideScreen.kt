@@ -3,6 +3,8 @@ package com.example.ui
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -12,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -74,8 +78,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -255,7 +262,11 @@ fun ExerciseFormGuideScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .testTag("youtube_embed_player")
                             ) {
-                                EmbeddedYouTubePlayer(media = validatedMedia)
+                                EmbeddedYouTubePlayer(
+                                    media = validatedMedia,
+                                    exerciseId = exercise.id,
+                                    exerciseName = exercise.name
+                                )
                             }
 
                             Row(
@@ -293,36 +304,26 @@ fun ExerciseFormGuideScreen(
                                 }
                             }
                         } else {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, ext.cardBorder),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            ExercisePoseDemoCard(
+                                exerciseId = exercise.id,
+                                exerciseName = exercise.name,
+                                primaryMuscle = exercise.primaryMuscle,
+                                fallbackKey = exercise.thumbnailKey
+                            )
+                            OutlinedButton(
+                                onClick = { showEditVideoDialog = true },
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("add_youtube_link_button")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayCircleOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-                                    Text(
-                                        "No YouTube form video linked yet",
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Text(
-                                        "Add any YouTube video or playlist URL to watch form cues right here.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Button(onClick = { showEditVideoDialog = true }) {
-                                        Text("Add YouTube Link")
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.PlayCircleOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Add Custom YouTube Form Video")
                             }
                         }
                     }
@@ -776,63 +777,147 @@ private fun MuscleGroupBadgeCard(
     }
 }
 
+private object WebViewPlaybackHealth {
+    @Volatile
+    var rendererFailed: Boolean = false
+}
+
+private fun isSoftwareRenderedEmulator(): Boolean {
+    val fingerprint = Build.FINGERPRINT.lowercase(Locale.US)
+    val model = Build.MODEL.lowercase(Locale.US)
+    val hardware = Build.HARDWARE.lowercase(Locale.US)
+    val product = Build.PRODUCT.lowercase(Locale.US)
+    return fingerprint.contains("generic") ||
+        fingerprint.contains("emulator") ||
+        hardware.contains("ranchu") ||
+        hardware.contains("goldfish") ||
+        model.contains("emulator") ||
+        model.contains("android sdk built for") ||
+        product.contains("sdk_gphone") ||
+        product.contains("emulator")
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun EmbeddedYouTubePlayer(media: ValidatedYouTubeMedia) {
+private fun EmbeddedYouTubePlayer(
+    media: ValidatedYouTubeMedia,
+    exerciseId: String,
+    exerciseName: String
+) {
     val context = LocalContext.current
     val html = remember(media.embedUrl) { YouTubeUrlHelper.buildSafeEmbedHtml(media) }
+    val posterUrl = remember(media.thumbnailUrl, exerciseId, exerciseName) {
+        media.thumbnailUrl ?: com.example.data.ExerciseCatalogData.poseImageUrlsFor(exerciseId, exerciseName)?.first
+    }
+    var isEmbeddedActive by remember(media.embedUrl) { mutableStateOf(false) }
     var retryNonce by remember(media.embedUrl) { mutableIntStateOf(0) }
-    var isLoading by remember(media.embedUrl, retryNonce) { mutableStateOf(true) }
-    var rendererCrashed by remember(media.embedUrl, retryNonce) { mutableStateOf(false) }
+    var isLoading by remember(media.embedUrl, retryNonce, isEmbeddedActive) { mutableStateOf(isEmbeddedActive) }
+    var rendererCrashed by remember(media.embedUrl, retryNonce) {
+        mutableStateOf(WebViewPlaybackHealth.rendererFailed)
+    }
 
-    LaunchedEffect(media.embedUrl, retryNonce) {
+    LaunchedEffect(media.embedUrl, retryNonce, isEmbeddedActive) {
+        if (!isEmbeddedActive) return@LaunchedEffect
         delay(4_000L)
         isLoading = false
     }
 
+    val openExternally: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(media.openInYouTubeUrl))
+            )
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        if (rendererCrashed) {
-            Column(
+        if (!isEmbeddedActive || rendererCrashed) {
+            // Instant, zero-WebView click-to-play video poster card
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF0B0F14))
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "Video player needs a quick reload",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { retryNonce += 1 },
-                        modifier = Modifier.testTag("retry_youtube_player_button")
-                    ) {
-                        Text("Reload Player")
+                    .clickable {
+                        if (WebViewPlaybackHealth.rendererFailed || rendererCrashed) {
+                            openExternally()
+                        } else {
+                            isLoading = true
+                            isEmbeddedActive = true
+                        }
                     }
-                    Button(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(media.openInYouTubeUrl))
+                    .testTag("play_form_video_poster"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!posterUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(posterUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "$exerciseName form video preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Scrim for crisp contrast over YouTube thumbnail
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.72f)
                                 )
-                            }
-                        },
-                        modifier = Modifier.testTag("fallback_open_youtube_button")
+                            )
+                        )
+                )
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(60.dp)
                     ) {
-                        Text("Open YouTube")
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = if (rendererCrashed) "Watch on YouTube" else "Play form video",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Black.copy(alpha = 0.65f)
+                    ) {
+                        Text(
+                            text = if (rendererCrashed) {
+                                "Tap to watch in YouTube"
+                            } else {
+                                "Tap to play form demo"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }
         } else {
             key(media.embedUrl, retryNonce) {
+                val destroyedFlag = remember(media.embedUrl, retryNonce) { AtomicBoolean(false) }
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
@@ -843,12 +928,18 @@ private fun EmbeddedYouTubePlayer(media: ValidatedYouTubeMedia) {
                             setBackgroundColor(android.graphics.Color.parseColor("#0B0F14"))
                             isVerticalScrollBarEnabled = false
                             isHorizontalScrollBarEnabled = false
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                            }
+                            if (isSoftwareRenderedEmulator()) {
+                                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                            }
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
-                                mediaPlaybackRequiresUserGesture = false
+                                mediaPlaybackRequiresUserGesture = true
                                 allowFileAccess = false
                                 allowContentAccess = false
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -878,8 +969,17 @@ private fun EmbeddedYouTubePlayer(media: ValidatedYouTubeMedia) {
                                     view: WebView?,
                                     detail: RenderProcessGoneDetail?
                                 ): Boolean {
+                                    WebViewPlaybackHealth.rendererFailed = true
                                     isLoading = false
                                     rendererCrashed = true
+                                    isEmbeddedActive = false
+                                    if (destroyedFlag.compareAndSet(false, true)) {
+                                        runCatching {
+                                            (view?.parent as? ViewGroup)?.removeView(view)
+                                            view?.webChromeClient = null
+                                            view?.destroy()
+                                        }
+                                    }
                                     return true
                                 }
 
@@ -916,7 +1016,7 @@ private fun EmbeddedYouTubePlayer(media: ValidatedYouTubeMedia) {
                         }
                     },
                     update = { webView ->
-                        if (webView.tag != media.embedUrl) {
+                        if (!destroyedFlag.get() && webView.tag != media.embedUrl) {
                             isLoading = true
                             webView.tag = media.embedUrl
                             webView.loadDataWithBaseURL(
@@ -929,13 +1029,16 @@ private fun EmbeddedYouTubePlayer(media: ValidatedYouTubeMedia) {
                         }
                     },
                     onRelease = { webView ->
-                        runCatching {
-                            webView.stopLoading()
-                            if (!rendererCrashed) {
+                        if (destroyedFlag.compareAndSet(false, true)) {
+                            runCatching {
+                                webView.stopLoading()
+                                webView.webViewClient = WebViewClient()
+                                webView.webChromeClient = null
                                 webView.loadUrl("about:blank")
+                                webView.onPause()
+                                webView.removeAllViews()
+                                webView.destroy()
                             }
-                            webView.onPause()
-                            webView.destroy()
                         }
                     },
                     modifier = Modifier.fillMaxSize()

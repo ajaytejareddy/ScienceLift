@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,10 +70,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DayTemplate
+import com.example.data.EquipmentItem
+import com.example.data.EquipmentPreset
 import com.example.data.ExerciseDefinition
 import com.example.data.ExercisePrescription
 import com.example.data.ExerciseReorderHelper
+import com.example.data.InjuryArea
 import com.example.data.StarterCatalog
+import com.example.data.SwapCandidate
 import com.example.data.UnitSystem
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricSmall
@@ -90,7 +95,15 @@ fun WorkoutDetailScreen(
     onSaveNewExercise: (ExerciseDefinition) -> Unit,
     onOpenExerciseGuide: (String, String) -> Unit = { _, _ -> },
     targetDateLabel: String? = null,
-    isMissed: Boolean = false
+    isMissed: Boolean = false,
+    availableEquipment: Set<EquipmentItem> = EquipmentPreset.FULL_GYM.items,
+    injuryAreas: Set<InjuryArea> = emptySet(),
+    aiSwapCandidates: List<SwapCandidate> = emptyList(),
+    aiSwapLoading: Boolean = false,
+    aiSwapError: String? = null,
+    onRequestAiSwapAlternatives: ((ExerciseDefinition, Set<String>) -> Unit)? = null,
+    onClearAiSwap: () -> Unit = {},
+    onSwapExercise: (Int, ExerciseDefinition) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
 
@@ -99,6 +112,7 @@ fun WorkoutDetailScreen(
     var showAddExerciseDialog by remember { mutableStateOf(false) }
     var showEditTitleDialog by remember { mutableStateOf(false) }
     var editingPrescriptionIdx by remember { mutableStateOf<Int?>(null) }
+    var swapTargetIdx by remember { mutableStateOf<Int?>(null) }
     var localExercises by remember(day.dayKey) { mutableStateOf(day.exercises) }
     var isDraggingExercise by remember { mutableStateOf(false) }
 
@@ -471,20 +485,13 @@ fun WorkoutDetailScreen(
                                         )
                                     }
                                 }
-                                Image(
-                                    painter = painterResource(
-                                        id = drawableForExercise(
-                                            exerciseId = rx.exerciseId,
-                                            exerciseName = rx.name,
-                                            primaryMuscle = rx.primaryMuscle,
-                                            fallbackKey = rx.thumbnailKey
-                                        )
-                                    ),
-                                    contentDescription = rx.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(60.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                ExerciseThumbnail(
+                                    exerciseId = rx.exerciseId,
+                                    exerciseName = rx.name,
+                                    primaryMuscle = rx.primaryMuscle,
+                                    fallbackKey = rx.thumbnailKey,
+                                    size = 60.dp,
+                                    cornerRadius = 12.dp
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -514,6 +521,28 @@ fun WorkoutDetailScreen(
                                         Icon(Icons.Default.MoreVert, contentDescription = "Exercise options")
                                     }
                                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SwapHoriz,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = "Swap Exercise",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("detail_swap_exercise_${rx.exerciseId}"),
+                                            onClick = {
+                                                menuOpen = false
+                                                onClearAiSwap()
+                                                swapTargetIdx = index
+                                            }
+                                        )
                                         DropdownMenuItem(
                                             text = { Text("Form Guide & Video") },
                                             onClick = {
@@ -725,6 +754,53 @@ fun WorkoutDetailScreen(
                     }) { Text("Save") }
                 },
                 dismissButton = { TextButton(onClick = { editingPrescriptionIdx = null }) { Text("Cancel") } }
+            )
+        }
+    }
+
+    swapTargetIdx?.let { idx ->
+        val currentRx = localExercises.getOrNull(idx)
+        if (currentRx != null) {
+            val targetDef = remember(currentRx, exerciseLibrary) {
+                exerciseLibrary.firstOrNull {
+                    (currentRx.exerciseId.isNotBlank() && it.id == currentRx.exerciseId) ||
+                        it.name.equals(currentRx.name, ignoreCase = true)
+                } ?: ExerciseDefinition(
+                    id = currentRx.exerciseId,
+                    name = currentRx.name,
+                    primaryMuscle = currentRx.primaryMuscle,
+                    thumbnailKey = currentRx.thumbnailKey,
+                    defaultRestSeconds = currentRx.restSeconds,
+                    unilateral = currentRx.unilateral,
+                    notes = currentRx.notes
+                )
+            }
+            val excludedSet = remember(localExercises) {
+                localExercises.flatMap { listOf(it.exerciseId, it.name) }.filter { it.isNotBlank() }.toSet()
+            }
+            ExerciseSwapSheet(
+                targetExercise = targetDef,
+                catalog = exerciseLibrary,
+                availableEquipment = availableEquipment,
+                injuryAreas = injuryAreas,
+                excludedIdsOrNames = excludedSet,
+                completedSetsWarningCount = 0,
+                showPermanentSplitToggle = false,
+                aiCandidates = aiSwapCandidates,
+                aiLoading = aiSwapLoading,
+                aiError = aiSwapError,
+                onRequestAiAlternatives = onRequestAiSwapAlternatives?.let { req ->
+                    { shownNames -> req(targetDef, excludedSet + shownNames) }
+                },
+                onSelectReplacement = { replacement, _ ->
+                    onClearAiSwap()
+                    swapTargetIdx = null
+                    onSwapExercise(idx, replacement)
+                },
+                onDismiss = {
+                    onClearAiSwap()
+                    swapTargetIdx = null
+                }
             )
         }
     }

@@ -100,6 +100,11 @@ service cloud.firestore {
              data.reminderMinute is int && data.reminderMinute >= 0 && data.reminderMinute <= 59 &&
              data.reminderDays is list && data.reminderDays.size() <= 7 &&
              (data.reminderDays.size() == 0 || data.reminderDays[0] is string) &&
+             (!('experienceLevel' in data) || data.experienceLevel in ['BEGINNER_1', 'BEGINNER_2', 'INTERMEDIATE']) &&
+             (!('equipmentPreset' in data) || data.equipmentPreset in ['FULL_GYM', 'DUMBBELLS_BENCH', 'BARBELL_RACK', 'CABLES_ONLY', 'BODYWEIGHT_MINIMAL', 'CUSTOM']) &&
+             (!('availableEquipment' in data) || (data.availableEquipment is list && data.availableEquipment.size() <= 12 && (data.availableEquipment.size() == 0 || data.availableEquipment[0] is string))) &&
+             (!('preferredDurationMinutes' in data) || (data.preferredDurationMinutes is int && data.preferredDurationMinutes >= 15 && data.preferredDurationMinutes <= 120)) &&
+             (!('injuryAreas' in data) || (data.injuryAreas is list && data.injuryAreas.size() <= 6 && (data.injuryAreas.size() == 0 || data.injuryAreas[0] is string))) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -237,7 +242,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'friendCode', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'friendCode', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'friendCode', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'experienceLevel', 'equipmentPreset', 'availableEquipment', 'preferredDurationMinutes', 'injuryAreas', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isAllowlisted() &&
@@ -247,7 +252,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().friendCode == existing().friendCode &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'experienceLevel', 'equipmentPreset', 'availableEquipment', 'preferredDurationMinutes', 'injuryAreas', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 

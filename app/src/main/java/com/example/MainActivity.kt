@@ -87,18 +87,22 @@ import com.example.data.WorkoutCompletionFormatter
 import com.example.data.configureAppCheck
 import com.example.data.currentWeekKey
 import com.example.data.signOutUser
+import com.example.data.EquipmentPreset
 import com.example.ui.AccessVerificationLoadingScreen
 import com.example.ui.ActiveWorkoutScreen
 import com.example.ui.AiCoachScreen
 import com.example.ui.AuthScreen
 import com.example.ui.CompletedWorkoutReviewScreen
+import com.example.ui.CreateCustomRoutineDialog
 import com.example.ui.DashboardScreen
+import com.example.ui.EquipmentSetupSheet
 import com.example.ui.ExerciseFormGuideScreen
 import com.example.ui.ForceUpdateScreen
 import com.example.ui.FriendsSocialScreen
 import com.example.ui.InviteOnlyAccessScreen
 import com.example.ui.OwnerBetaAdminScreen
 import com.example.ui.ProfileSettingsScreen
+import com.example.ui.ProgramRecommenderWizardScreen
 import com.example.ui.ProgressAnalyticsScreen
 import com.example.ui.SoftUpdateBanner
 import com.example.ui.WorkoutCompleteScreen
@@ -450,6 +454,9 @@ private fun AuthenticatedScienceLiftApp(
     val aiReviewError by trainingVm.aiReviewError.collectAsStateWithLifecycle()
     val aiBoostLoading by trainingVm.aiBoostLoading.collectAsStateWithLifecycle()
     val aiBoostError by trainingVm.aiBoostError.collectAsStateWithLifecycle()
+    val aiSwapLoading by trainingVm.aiSwapLoading.collectAsStateWithLifecycle()
+    val aiSwapError by trainingVm.aiSwapError.collectAsStateWithLifecycle()
+    val aiSwapCandidates by trainingVm.aiSwapCandidates.collectAsStateWithLifecycle()
     val coachChatState by trainingVm.coachChatState.collectAsStateWithLifecycle()
     val coachHistory by trainingVm.coachHistory.collectAsStateWithLifecycle()
     val aiUsageQuota by trainingVm.aiUsageQuota.collectAsStateWithLifecycle()
@@ -481,8 +488,21 @@ private fun AuthenticatedScienceLiftApp(
     }
     var showAiCoach by remember { mutableStateOf(false) }
     var showOwnerAdmin by remember { mutableStateOf(false) }
+    var showProgramWizard by rememberSaveable { mutableStateOf(false) }
+    var showEquipmentSheet by rememberSaveable { mutableStateOf(false) }
+    var showBuildCustomFromProfile by rememberSaveable { mutableStateOf(false) }
     var formGuideExerciseRef by remember { mutableStateOf<Pair<String, String>?>(null) }
     var resumeTick by remember { mutableIntStateOf(0) }
+
+    val userEquipmentSet = remember(profile) {
+        profile?.resolvedEquipmentSet() ?: EquipmentPreset.FULL_GYM.items
+    }
+    val userInjuryAreas = remember(profile) {
+        profile?.resolvedInjuryAreas() ?: emptySet()
+    }
+    val userEquipmentPreset = remember(profile) {
+        EquipmentPreset.safeValueOf(profile?.equipmentPreset)
+    }
 
     val requestStartWorkoutDay: (DayTemplate, com.example.data.WorkoutDateTarget?) -> Unit = { day, target ->
         if (activeDraft != null) {
@@ -585,33 +605,15 @@ private fun AuthenticatedScienceLiftApp(
         }
     }
 
-    // Top-most overlay: Exercise Form Guide & History (return preserves Active Workout or Workout Detail)
-    formGuideExerciseRef?.let { (exId, exName) ->
-        val matchedExercise = exercises.firstOrNull {
-            (exId.isNotBlank() && it.id == exId) || it.name.equals(exName, ignoreCase = true)
-        } ?: StarterCatalog.defaultExercises(currentUid).firstOrNull {
-            (exId.isNotBlank() && it.id == exId) || it.name.equals(exName, ignoreCase = true)
-        } ?: ExerciseDefinition(
-            id = exId,
-            userId = currentUid,
-            name = exName,
-            primaryMuscle = "Chest",
-            youtubeUrl = StarterCatalog.defaultYoutubeUrlFor(exId, exName)
-        )
-        ExerciseFormGuideScreen(
-            exercise = matchedExercise,
-            workouts = workouts,
-            unitSystem = unitSystem,
-            onSaveExercise = { updated ->
-                val isNew = exercises.none { it.id == updated.id && updated.id.isNotBlank() }
-                trainingVm.saveCustomExercise(updated, isNew = isNew)
-            },
-            onBack = { formGuideExerciseRef = null }
-        )
-        return
+    Box(modifier = Modifier.fillMaxSize()) {
+    // Full-screen overlay routes (with BackHandler inside each screen)
+    val reviewingSession = reviewingWorkoutSessionId?.let { id ->
+        workouts.firstOrNull { it.id == id }
+    }
+    val selectedDayTemplate = selectedDetailDayKey?.let { key ->
+        activeProgram?.days?.firstOrNull { it.dayKey == key }
     }
 
-    // Full-screen overlay routes (with BackHandler inside each screen)
     if (showActiveWorkout && activeDraft != null) {
         val currentDraft = activeDraft!!
         val matchedTemplateDay = remember(programs, activeProgram, currentDraft.programId, currentDraft.dayKey, currentDraft.title) {
@@ -672,7 +674,15 @@ private fun AuthenticatedScienceLiftApp(
                 onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName },
                 canSaveOrderToProgram = canSaveOrderToProgram,
                 differsFromProgramTemplate = differsFromProgramTemplate,
-                onReorderExercises = trainingVm::reorderExercisesInActiveWorkout
+                onReorderExercises = trainingVm::reorderExercisesInActiveWorkout,
+                availableEquipment = userEquipmentSet,
+                injuryAreas = userInjuryAreas,
+                aiSwapCandidates = aiSwapCandidates,
+                aiSwapLoading = aiSwapLoading,
+                aiSwapError = aiSwapError,
+                onRequestAiSwapAlternatives = trainingVm::requestAiSwapSuggestions,
+                onClearAiSwap = trainingVm::clearAiSwapSuggestions,
+                onSwapExercise = trainingVm::swapExerciseInActiveWorkout
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -682,11 +692,8 @@ private fun AuthenticatedScienceLiftApp(
                     .padding(bottom = 12.dp)
             )
         }
-        return
-    }
-
-    // Full-screen post-workout celebration overlay
-    completedSummary?.let { summary ->
+    } else if (completedSummary != null) {
+        val summary = completedSummary!!
         val totalCompleted = remember(workouts, summary.id) {
             val strengthCount = workouts.count {
                 it.activityType == com.example.data.ActivityType.STRENGTH.name
@@ -735,19 +742,13 @@ private fun AuthenticatedScienceLiftApp(
                     .padding(bottom = 12.dp)
             )
         }
-        return
-    }
-
-    if (showOwnerAdmin && isOwnerAdmin && !isDemoMode) {
+    } else if (showOwnerAdmin && isOwnerAdmin && !isDemoMode) {
         OwnerBetaAdminScreen(
             currentAdminEmail = currentUserEmail,
             onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             onBack = { showOwnerAdmin = false }
         )
-        return
-    }
-
-    if (showAiCoach) {
+    } else if (showAiCoach) {
         AiCoachScreen(
             reviews = aiReviews,
             isGeneratingReview = aiGenerating,
@@ -762,13 +763,21 @@ private fun AuthenticatedScienceLiftApp(
             isDemoMode = isDemoMode,
             onSwitchToGoogleSignIn = onExitDemo
         )
-        return
-    }
-
-    val reviewingSession = reviewingWorkoutSessionId?.let { id ->
-        workouts.firstOrNull { it.id == id }
-    }
-    if (reviewingSession != null) {
+    } else if (showProgramWizard) {
+        ProgramRecommenderWizardScreen(
+            userProfile = profile,
+            catalog = exercises,
+            onActivateProgram = { generatedProg, wizardInput ->
+                trainingVm.activateGeneratedProgram(generatedProg, wizardInput)
+                showProgramWizard = false
+                selectedTab = MainTab.WORKOUT
+            },
+            onOpenExerciseFormGuide = { exId, exName, _ ->
+                formGuideExerciseRef = exId to exName
+            },
+            onClose = { showProgramWizard = false }
+        )
+    } else if (reviewingSession != null) {
         Box(modifier = Modifier.fillMaxSize()) {
             CompletedWorkoutReviewScreen(
                 session = reviewingSession,
@@ -816,13 +825,7 @@ private fun AuthenticatedScienceLiftApp(
                     .padding(bottom = 12.dp)
             )
         }
-        return
-    }
-
-    val selectedDayTemplate = selectedDetailDayKey?.let { key ->
-        activeProgram?.days?.firstOrNull { it.dayKey == key }
-    }
-    if (selectedDayTemplate != null) {
+    } else if (selectedDayTemplate != null) {
         val selectedWeekKey = remember(scheduleWeekOffset, resumeTick) {
             com.example.data.ScheduleReorderHelper.weekKeyForOffset(scheduleWeekOffset)
         }
@@ -846,19 +849,38 @@ private fun AuthenticatedScienceLiftApp(
                 dayKey = selectedDayTemplate.dayKey
             )
         }
-        WorkoutDetailScreen(
-            day = selectedDayTemplate,
-            isCompletedThisWeek = isDoneInSelectedWeek,
-            unitSystem = unitSystem,
-            exerciseLibrary = exercises,
-            onBack = { selectedDetailDayKey = null },
-            onStartWorkout = { requestStartWorkoutDay(selectedDayTemplate, workoutTarget) },
-            onUpdateDay = trainingVm::updateDayInActiveProgram,
-            onSaveNewExercise = { trainingVm.saveCustomExercise(it, isNew = true) },
-            onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName },
-            targetDateLabel = workoutTarget.dateLabel,
-            isMissed = isMissedInSelectedWeek
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            WorkoutDetailScreen(
+                day = selectedDayTemplate,
+                isCompletedThisWeek = isDoneInSelectedWeek,
+                unitSystem = unitSystem,
+                exerciseLibrary = exercises,
+                onBack = { selectedDetailDayKey = null },
+                onStartWorkout = { requestStartWorkoutDay(selectedDayTemplate, workoutTarget) },
+                onUpdateDay = trainingVm::updateDayInActiveProgram,
+                onSaveNewExercise = { trainingVm.saveCustomExercise(it, isNew = true) },
+                onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName },
+                targetDateLabel = workoutTarget.dateLabel,
+                isMissed = isMissedInSelectedWeek,
+                availableEquipment = userEquipmentSet,
+                injuryAreas = userInjuryAreas,
+                aiSwapCandidates = aiSwapCandidates,
+                aiSwapLoading = aiSwapLoading,
+                aiSwapError = aiSwapError,
+                onRequestAiSwapAlternatives = trainingVm::requestAiSwapSuggestions,
+                onClearAiSwap = trainingVm::clearAiSwapSuggestions,
+                onSwapExercise = { idx, replacement ->
+                    trainingVm.swapExerciseInTemplate(selectedDayTemplate.dayKey, idx, replacement)
+                }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 124.dp)
+            )
+        }
         pendingReplaceWorkoutTarget?.let { (newDay, newTarget) ->
             val currentDraft = activeDraft
             if (currentDraft != null) {
@@ -884,8 +906,7 @@ private fun AuthenticatedScienceLiftApp(
                 )
             }
         }
-        return
-    }
+    } else {
 
     // Adaptive Main Shell: NavigationBar on phones, NavigationRail on tablets/foldables
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1038,7 +1059,10 @@ private fun AuthenticatedScienceLiftApp(
                                 },
                                 resumeTick = resumeTick,
                                 weekOffset = scheduleWeekOffset,
-                                onWeekOffsetChange = { scheduleWeekOffset = it }
+                                onWeekOffsetChange = { scheduleWeekOffset = it },
+                                equipmentSummaryLabel = "${userEquipmentPreset.label} • ${userEquipmentSet.size} items",
+                                onOpenEquipmentSetup = { showEquipmentSheet = true },
+                                onLaunchProgramWizard = { showProgramWizard = true }
                             )
 
                             MainTab.PROGRESS -> ProgressAnalyticsScreen(
@@ -1138,7 +1162,18 @@ private fun AuthenticatedScienceLiftApp(
                                 onSignOut = onRequestSignOut,
                                 isDemoMode = isDemoMode,
                                 isOwnerAdmin = isOwnerAdmin,
-                                onOpenOwnerAdmin = { showOwnerAdmin = true }
+                                onOpenOwnerAdmin = { showOwnerAdmin = true },
+                                activeProgram = activeProgram,
+                                onSelectProgram = { progId ->
+                                    trainingVm.updateProfileSettings(activeProgramId = progId)
+                                },
+                                onAdaptProgramToEquipment = { progId ->
+                                    trainingVm.adaptProgramToEquipment(progId, userEquipmentSet, userInjuryAreas)
+                                },
+                                onDeleteProgram = trainingVm::deleteCustomProgram,
+                                onOpenEquipmentSetup = { showEquipmentSheet = true },
+                                onLaunchProgramWizard = { showProgramWizard = true },
+                                onBuildFromScratch = { showBuildCustomFromProfile = true }
                             )
                         }
                         }
@@ -1173,6 +1208,70 @@ private fun AuthenticatedScienceLiftApp(
         }
     }
 
+    if (showEquipmentSheet) {
+        EquipmentSetupSheet(
+            initialPreset = userEquipmentPreset,
+            initialEquipment = userEquipmentSet,
+            initialInjuries = userInjuryAreas,
+            activeProgramName = activeProgram?.name,
+            onSave = { preset, eq, inj, adaptActive ->
+                trainingVm.updateProfileSettings(
+                    equipmentPreset = preset,
+                    availableEquipment = eq,
+                    injuryAreas = inj
+                )
+                if (adaptActive && activeProgram != null) {
+                    trainingVm.adaptProgramToEquipment(activeProgram!!.id, eq, inj)
+                }
+                showEquipmentSheet = false
+            },
+            onDismiss = { showEquipmentSheet = false }
+        )
+    }
+
+    if (showBuildCustomFromProfile) {
+        CreateCustomRoutineDialog(
+            onCreate = { name, goal, daysList ->
+                trainingVm.createCustomProgram(name, goal, daysList)
+                showBuildCustomFromProfile = false
+                selectedTab = MainTab.WORKOUT
+            },
+            onDismiss = { showBuildCustomFromProfile = false }
+        )
+    }
+    } // end else (main shell)
+
+    // Top-most overlay: Exercise Form Guide & History (kept above active route so Wizard/Workout state is preserved!)
+    formGuideExerciseRef?.let { (exId, exName) ->
+        val matchedExercise = exercises.firstOrNull {
+            (exId.isNotBlank() && it.id == exId) || it.name.equals(exName, ignoreCase = true)
+        } ?: com.example.data.ExerciseCatalogData.findByIdOrName(exId, exName)?.toExerciseDefinition(currentUid)
+            ?: StarterCatalog.defaultExercises(currentUid).firstOrNull {
+                (exId.isNotBlank() && it.id == exId) || it.name.equals(exName, ignoreCase = true)
+            } ?: ExerciseDefinition(
+                id = exId,
+                userId = currentUid,
+                name = exName,
+                primaryMuscle = "Chest",
+                youtubeUrl = StarterCatalog.defaultYoutubeUrlFor(exId, exName)
+            )
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            ExerciseFormGuideScreen(
+                exercise = matchedExercise,
+                workouts = workouts,
+                unitSystem = unitSystem,
+                onSaveExercise = { updated ->
+                    val isNew = exercises.none { it.id == updated.id && updated.id.isNotBlank() }
+                    trainingVm.saveCustomExercise(updated, isNew = isNew)
+                },
+                onBack = { formGuideExerciseRef = null }
+            )
+        }
+    }
+    } // end top-level Box
 }
 
 @Composable

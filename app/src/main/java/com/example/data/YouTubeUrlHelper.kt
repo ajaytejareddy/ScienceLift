@@ -8,7 +8,10 @@ data class ValidatedYouTubeMedia(
     val videoId: String? = null,
     val playlistId: String? = null,
     val playlistIndexOneBased: Int? = null
-)
+) {
+    val thumbnailUrl: String?
+        get() = videoId?.let { "https://img.youtube.com/vi/$it/hqdefault.jpg" }
+}
 
 object YouTubeUrlHelper {
 

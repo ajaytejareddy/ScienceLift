@@ -61,10 +61,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -128,13 +131,21 @@ fun ProfileSettingsScreen(
     onSignOut: () -> Unit,
     isDemoMode: Boolean = false,
     isOwnerAdmin: Boolean = false,
-    onOpenOwnerAdmin: () -> Unit = {}
+    onOpenOwnerAdmin: () -> Unit = {},
+    activeProgram: WorkoutProgram? = null,
+    onSelectProgram: (String) -> Unit = {},
+    onAdaptProgramToEquipment: (String) -> Unit = {},
+    onDeleteProgram: (String) -> Unit = {},
+    onOpenEquipmentSetup: () -> Unit = {},
+    onLaunchProgramWizard: () -> Unit = {},
+    onBuildFromScratch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ext = LocalScienceLiftColors.current
     val unitSystem = UnitSystem.safeValueOf(profile?.unitSystem)
     val currentGoal = FitnessGoal.safeValueOf(profile?.goal)
+    var selectedSegment by rememberSaveable { mutableIntStateOf(0) } // 0 = Settings, 1 = Programs
 
     var reminderEnabled by remember(profile) { mutableStateOf(profile?.reminderEnabled ?: false) }
     var reminderHour by remember(profile) { mutableStateOf(profile?.reminderHour ?: 18) }
@@ -263,9 +274,68 @@ fun ProfileSettingsScreen(
                             )
                         }
                     }
+
+                    // Segmented Switcher: Settings | Programs
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("profile_segmented_bar")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf("Settings" to 0, "Programs" to 1).forEach { (label, idx) ->
+                                val isSelected = selectedSegment == idx
+                                Surface(
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clickable { selectedSegment = idx }
+                                        .testTag("profile_tab_${label.lowercase()}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
+            if (selectedSegment == 1) {
+                item(key = "profile_programs_hub") {
+                    ProfileProgramsSection(
+                        profile = profile,
+                        programs = programs,
+                        activeProgram = activeProgram,
+                        onSelectProgram = onSelectProgram,
+                        onAdaptProgramToEquipment = onAdaptProgramToEquipment,
+                        onDeleteProgram = onDeleteProgram,
+                        onOpenEquipmentSetup = onOpenEquipmentSetup,
+                        onLaunchProgramWizard = onLaunchProgramWizard,
+                        onBuildFromScratch = onBuildFromScratch
+                    )
+                }
+            } else {
             // 1. Appearance & Units
             item {
                 SettingsSectionCard(title = "Appearance & Units", icon = Icons.Default.Palette) {
@@ -692,6 +762,7 @@ fun ProfileSettingsScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
             }
 
             item { Spacer(Modifier.height(16.dp)) }

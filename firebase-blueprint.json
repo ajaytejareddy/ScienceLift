@@ -17,6 +17,11 @@
         "reminderHour": { "type": "integer", "description": "Reminder hour (0-23)." },
         "reminderMinute": { "type": "integer", "description": "Reminder minute (0-59)." },
         "reminderDays": { "type": "array", "description": "Days of week for reminders (e.g. MON, TUE)." },
+        "experienceLevel": { "type": "string", "enum": ["BEGINNER_1", "BEGINNER_2", "INTERMEDIATE"], "description": "Optional training experience level." },
+        "equipmentPreset": { "type": "string", "enum": ["FULL_GYM", "DUMBBELLS_BENCH", "BARBELL_RACK", "CABLES_ONLY", "BODYWEIGHT_MINIMAL", "CUSTOM"], "description": "Optional gym equipment preset." },
+        "availableEquipment": { "type": "array", "description": "Optional bounded list of available equipment IDs (max 12)." },
+        "preferredDurationMinutes": { "type": "integer", "description": "Optional preferred workout duration in minutes (30 or 60)." },
+        "injuryAreas": { "type": "array", "description": "Optional bounded list of joint sensitivity / injury area IDs (max 6)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },

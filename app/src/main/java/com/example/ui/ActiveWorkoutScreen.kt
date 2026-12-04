@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -117,12 +118,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffortLevel
+import com.example.data.EquipmentItem
+import com.example.data.EquipmentPreset
 import com.example.data.ExerciseDefinition
 import com.example.data.ExerciseReorderHelper
+import com.example.data.InjuryArea
 import com.example.data.ProgressionDirection
 import com.example.data.ProgressionSource
 import com.example.data.RecoveryZone
 import com.example.data.SetProgressionSuggestion
+import com.example.data.SwapCandidate
 import com.example.data.UnitSystem
 import com.example.data.WorkoutCompletionFormatter
 import com.example.ui.theme.LocalScienceLiftColors
@@ -169,7 +174,15 @@ fun ActiveWorkoutScreen(
     onOpenExerciseGuide: (String, String) -> Unit,
     canSaveOrderToProgram: Boolean = false,
     differsFromProgramTemplate: Boolean = false,
-    onReorderExercises: (List<LoggedExerciseDraft>, Boolean) -> Unit = { _, _ -> }
+    onReorderExercises: (List<LoggedExerciseDraft>, Boolean) -> Unit = { _, _ -> },
+    availableEquipment: Set<EquipmentItem> = EquipmentPreset.FULL_GYM.items,
+    injuryAreas: Set<InjuryArea> = emptySet(),
+    aiSwapCandidates: List<SwapCandidate> = emptyList(),
+    aiSwapLoading: Boolean = false,
+    aiSwapError: String? = null,
+    onRequestAiSwapAlternatives: ((ExerciseDefinition, Set<String>) -> Unit)? = null,
+    onClearAiSwap: () -> Unit = {},
+    onSwapExercise: (Int, ExerciseDefinition, Boolean) -> Unit = { _, _, _ -> }
 ) {
     BackHandler(enabled = !isSaving) { onMinimize() }
 
@@ -180,6 +193,7 @@ fun ActiveWorkoutScreen(
     var showCheckInSheet by remember { mutableStateOf(false) }
     var showAddExercise by remember { mutableStateOf(false) }
     var showReorderSheet by remember { mutableStateOf(false) }
+    var swapExerciseIndex by remember { mutableStateOf<Int?>(null) }
     var effortPickerTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var overloadDialogTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var appliedTargetEvent by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
@@ -467,6 +481,12 @@ fun ActiveWorkoutScreen(
                         onOpenFormGuide = {
                             dismissKeyboard()
                             onOpenExerciseGuide(ex.exerciseId, ex.name)
+                        },
+                        onRequestSwap = {
+                            dismissKeyboard()
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onClearAiSwap()
+                            swapExerciseIndex = exIndex
                         }
                     )
                 }
@@ -796,6 +816,58 @@ fun ActiveWorkoutScreen(
             }
         )
     }
+
+    swapExerciseIndex?.let { exIdx ->
+        val targetEx = draft.exercises.getOrNull(exIdx)
+        if (targetEx != null) {
+            val targetDef = remember(targetEx, exerciseLibrary) {
+                exerciseLibrary.firstOrNull {
+                    (targetEx.exerciseId.isNotBlank() && it.id == targetEx.exerciseId) ||
+                        it.name.equals(targetEx.name, ignoreCase = true)
+                } ?: ExerciseDefinition(
+                    id = targetEx.exerciseId,
+                    name = targetEx.name,
+                    primaryMuscle = targetEx.primaryMuscle,
+                    equipment = targetEx.equipment,
+                    thumbnailKey = targetEx.thumbnailKey,
+                    defaultRestSeconds = targetEx.restSeconds,
+                    notes = targetEx.notes
+                )
+            }
+            val excludedSet = remember(draft.exercises) {
+                draft.exercises.flatMap { listOf(it.exerciseId, it.name) }.filter { it.isNotBlank() }.toSet()
+            }
+            val completedCount = targetEx.sets.count { it.completed }
+            ExerciseSwapSheet(
+                targetExercise = targetDef,
+                catalog = exerciseLibrary,
+                availableEquipment = availableEquipment,
+                injuryAreas = injuryAreas,
+                excludedIdsOrNames = excludedSet,
+                completedSetsWarningCount = completedCount,
+                showPermanentSplitToggle = canSaveOrderToProgram,
+                aiCandidates = aiSwapCandidates,
+                aiLoading = aiSwapLoading,
+                aiError = aiSwapError,
+                onRequestAiAlternatives = onRequestAiSwapAlternatives?.let { req ->
+                    { shownNames -> req(targetDef, excludedSet + shownNames) }
+                },
+                onSelectReplacement = { replacement, saveToProgram ->
+                    dismissKeyboard()
+                    effortPickerTarget = null
+                    overloadDialogTarget = null
+                    appliedTargetEvent = null
+                    onClearAiSwap()
+                    swapExerciseIndex = null
+                    onSwapExercise(exIdx, replacement, saveToProgram)
+                },
+                onDismiss = {
+                    onClearAiSwap()
+                    swapExerciseIndex = null
+                }
+            )
+        }
+    }
 }
 
 @Composable
@@ -1045,7 +1117,8 @@ private fun ActiveExerciseAccordionCard(
     onToggleWarmupComplete: (Int) -> Unit,
     onRemoveWarmupSet: (Int) -> Unit,
     onStartRest: () -> Unit,
-    onOpenFormGuide: () -> Unit
+    onOpenFormGuide: () -> Unit,
+    onRequestSwap: () -> Unit
 ) {
     val ext = LocalScienceLiftColors.current
     val cardBg = if (exercise.allDone) ext.emeraldSurface else MaterialTheme.colorScheme.surface
@@ -1058,27 +1131,20 @@ private fun ActiveExerciseAccordionCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            // Card Header (tap thumbnail or blue title for Form Guide; tap chevron to expand/collapse)
+            // Card Header (tap thumbnail or blue title for Form Guide; tap swap or chevron)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Image(
-                    painter = painterResource(
-                        id = drawableForExercise(
-                            exerciseId = exercise.exerciseId,
-                            exerciseName = exercise.name,
-                            primaryMuscle = exercise.primaryMuscle,
-                            fallbackKey = exercise.thumbnailKey
-                        )
-                    ),
-                    contentDescription = "${exercise.name} form guide",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onOpenFormGuide() }
+                ExerciseThumbnail(
+                    exerciseId = exercise.exerciseId,
+                    exerciseName = exercise.name,
+                    primaryMuscle = exercise.primaryMuscle,
+                    fallbackKey = exercise.thumbnailKey,
+                    size = 54.dp,
+                    cornerRadius = 10.dp,
+                    modifier = Modifier.clickable { onOpenFormGuide() }
                 )
                 Column(
                     modifier = Modifier
@@ -1185,6 +1251,16 @@ private fun ActiveExerciseAccordionCard(
                             }
                         }
                     }
+                }
+                IconButton(
+                    onClick = onRequestSwap,
+                    modifier = Modifier.testTag("active_swap_btn_$exerciseIndex")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = "Swap ${exercise.name}",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
                 IconButton(onClick = onToggleExpand) {
                     Icon(

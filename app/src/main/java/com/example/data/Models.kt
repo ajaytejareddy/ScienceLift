@@ -82,6 +82,189 @@ enum class SocialVisibility(val label: String) {
     }
 }
 
+enum class ExperienceLevel(
+    val label: String,
+    val badgeLabel: String,
+    val subtitle: String
+) {
+    BEGINNER_1(
+        label = "Beginner Phase 1",
+        badgeLabel = "Phase 1",
+        subtitle = "New to structured lifting or building foundational technique"
+    ),
+    BEGINNER_2(
+        label = "Beginner Phase 2",
+        badgeLabel = "Phase 2",
+        subtitle = "Consistent 3+ months, solid form, still progressing steadily"
+    ),
+    INTERMEDIATE(
+        label = "Intermediate",
+        badgeLabel = "Intermediate",
+        subtitle = "Consistent 6+ months, slower progression, ready for targeted volume"
+    );
+
+    companion object {
+        fun safeValueOf(raw: String?): ExperienceLevel =
+            entries.firstOrNull { it.name == raw } ?: BEGINNER_2
+    }
+}
+
+enum class EquipmentItem(val label: String, val shortLabel: String) {
+    BARBELL("Barbell & Plates", "Barbell"),
+    DUMBBELLS("Dumbbells", "Dumbbells"),
+    BENCH("Adjustable Bench", "Bench"),
+    SQUAT_RACK("Squat Rack / Cage", "Squat Rack"),
+    CABLES("Cable Machine", "Cables"),
+    MACHINES("Gym Machines", "Machines"),
+    PULL_UP_BAR("Pull-Up / Dip Bar", "Pull-Up Bar"),
+    KETTLEBELL("Kettlebell", "Kettlebell"),
+    BANDS("Resistance Bands", "Bands"),
+    BODYWEIGHT("Bodyweight", "Bodyweight");
+
+    companion object {
+        fun safeValueOf(raw: String?): EquipmentItem? =
+            entries.firstOrNull { it.name == raw }
+    }
+}
+
+enum class EquipmentPreset(
+    val label: String,
+    val subtitle: String,
+    val items: Set<EquipmentItem>
+) {
+    FULL_GYM(
+        label = "Full Commercial Gym",
+        subtitle = "Barbells, dumbbells, cables, machines & racks",
+        items = setOf(
+            EquipmentItem.BARBELL,
+            EquipmentItem.DUMBBELLS,
+            EquipmentItem.BENCH,
+            EquipmentItem.SQUAT_RACK,
+            EquipmentItem.CABLES,
+            EquipmentItem.MACHINES,
+            EquipmentItem.PULL_UP_BAR,
+            EquipmentItem.BODYWEIGHT
+        )
+    ),
+    DUMBBELLS_BENCH(
+        label = "Bench & Dumbbells Only",
+        subtitle = "Adjustable bench & dumbbells at home or gym",
+        items = setOf(EquipmentItem.DUMBBELLS, EquipmentItem.BENCH, EquipmentItem.BODYWEIGHT)
+    ),
+    BARBELL_RACK(
+        label = "Barbell & Squat Rack",
+        subtitle = "Barbell, plates, power rack & adjustable bench",
+        items = setOf(
+            EquipmentItem.BARBELL,
+            EquipmentItem.BENCH,
+            EquipmentItem.SQUAT_RACK,
+            EquipmentItem.PULL_UP_BAR,
+            EquipmentItem.BODYWEIGHT
+        )
+    ),
+    CABLES_ONLY(
+        label = "Cable Machines Only",
+        subtitle = "Dual pulley / functional trainer & bench",
+        items = setOf(EquipmentItem.CABLES, EquipmentItem.BENCH, EquipmentItem.BODYWEIGHT)
+    ),
+    BODYWEIGHT_MINIMAL(
+        label = "Bodyweight / Minimal",
+        subtitle = "No machines needed (optional pull-up bar & bands)",
+        items = setOf(EquipmentItem.BODYWEIGHT, EquipmentItem.PULL_UP_BAR, EquipmentItem.BANDS)
+    ),
+    CUSTOM(
+        label = "Custom Equipment Setup",
+        subtitle = "Tailored to your exact equipment checklist",
+        items = setOf(EquipmentItem.DUMBBELLS, EquipmentItem.BENCH, EquipmentItem.BODYWEIGHT)
+    );
+
+    companion object {
+        fun safeValueOf(raw: String?): EquipmentPreset =
+            entries.firstOrNull { it.name == raw } ?: FULL_GYM
+
+        fun detectPreset(selected: Set<EquipmentItem>): EquipmentPreset {
+            val withBw = selected + EquipmentItem.BODYWEIGHT
+            return entries.firstOrNull { preset ->
+                preset != CUSTOM && (preset.items + EquipmentItem.BODYWEIGHT) == withBw
+            } ?: CUSTOM
+        }
+    }
+}
+
+enum class InjuryArea(val label: String, val shortLabel: String, val guidance: String) {
+    SHOULDERS("Shoulders", "Shoulders", "Avoids deep overhead & wide-flared pressing"),
+    LOWER_BACK("Lower Back", "Lower Back", "Favors chest-supported rows & low spinal load"),
+    KNEES("Knees", "Knees", "Favors hip-dominant & vertical-shin knee-friendly lifts"),
+    ELBOWS_WRISTS("Elbows & Wrists", "Elbows/Wrists", "Prefers neutral grips & smooth cable/DB arcs");
+
+    companion object {
+        fun safeValueOf(raw: String?): InjuryArea? =
+            entries.firstOrNull { it.name == raw }
+    }
+}
+
+enum class BodyFocus(val label: String, val subtitle: String) {
+    BALANCED("Upper & Lower Equally", "Balanced growth across upper and lower body"),
+    UPPER_BODY("Upper Body", "Higher priority on chest, back, shoulders & arms"),
+    LOWER_BODY("Lower Body", "Higher priority on quads, hamstrings, glutes & calves")
+}
+
+enum class WorkoutStylePreference(val label: String, val subtitle: String) {
+    NO_PREFERENCE("No Preference", "Let ScienceLift rank the strongest split for your week"),
+    FULL_BODY("Full Body", "Train every major muscle group in each workout"),
+    TARGET_MUSCLE_GROUPS("Target Specific Muscle Groups", "Dedicated Upper/Lower or Push/Pull/Legs focus days")
+}
+
+enum class MovementPattern(val label: String) {
+    HORIZONTAL_PUSH("Horizontal Push"),
+    INCLINE_PUSH("Incline Push"),
+    VERTICAL_PUSH("Vertical Push"),
+    CHEST_FLY("Chest Fly / Adduction"),
+    VERTICAL_PULL("Vertical Pull"),
+    HORIZONTAL_PULL("Horizontal Pull"),
+    LATERAL_RAISE("Lateral Abduction"),
+    REAR_DELT_PULL("Rear Delt / External Rotation"),
+    SQUAT("Squat / Knee Dominant"),
+    LUNGE_UNILATERAL("Unilateral Squat / Lunge"),
+    KNEE_EXTENSION("Knee Extension"),
+    HIP_HINGE("Hip Hinge"),
+    KNEE_FLEXION("Knee Flexion / Hamstring Curl"),
+    GLUTE_BRIDGE_THRUST("Hip Thrust / Bridge"),
+    HIP_ABDUCTION("Glute Abduction"),
+    BICEP_CURL("Elbow Flexion / Curl"),
+    TRICEP_OVERHEAD("Overhead Tricep Extension"),
+    TRICEP_PUSHDOWN("Tricep Pushdown / Lockout"),
+    CALF_RAISE("Plantar Flexion / Calf"),
+    CORE_FLEXION("Spinal Flexion / Abs"),
+    CORE_STABILITY("Anti-Extension / Core")
+}
+
+enum class MuscleSubRegion(val label: String, val anatomyKey: String) {
+    UPPER_CHEST("Upper Chest", "chest_upper"),
+    MID_CHEST("Middle Chest", "chest_mid"),
+    LOWER_CHEST("Lower Chest", "chest_mid"),
+    LATS("Lats", "lats"),
+    UPPER_BACK("Mid/Upper Back", "upper_back"),
+    FRONT_DELTS("Front Delts", "front_delts"),
+    SIDE_DELTS("Side Delts", "side_delts"),
+    REAR_DELTS("Rear Delts", "rear_delts"),
+    QUADS_ALL("All Quadriceps", "quads"),
+    QUADS_MIDDLE("Middle Quadricep", "quads_middle"),
+    HAMSTRINGS("Hamstrings", "hamstrings"),
+    GLUTES_MAX("Glutes", "glutes"),
+    GLUTES_LOWER("Lower Glutes", "glutes_lower"),
+    GLUTES_MEDIUS("Side / Upper Glutes", "glutes"),
+    BICEPS("Biceps", "biceps"),
+    BRACHIALIS("Brachialis", "brachialis"),
+    TRICEPS_LONG_HEAD("Triceps (Long Head)", "triceps"),
+    TRICEPS_LATERAL("Triceps", "triceps"),
+    CALVES_GASTROC("Calves (Standing)", "calves"),
+    CALVES_SOLEUS("Calves (Seated)", "calves"),
+    ABS_UPPER("Upper Abs", "abs_upper"),
+    ABS_LOWER("Lower Abs", "abs_lower"),
+    ABS_CORE("Core Stability", "abs_core")
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -98,9 +281,23 @@ data class UserProfile(
     val reminderHour: Int = 18,
     val reminderMinute: Int = 0,
     val reminderDays: List<String> = listOf("MON", "TUE", "THU", "FRI", "SAT"),
+    val experienceLevel: String = ExperienceLevel.BEGINNER_2.name,
+    val equipmentPreset: String = EquipmentPreset.FULL_GYM.name,
+    val availableEquipment: List<String> = EquipmentPreset.FULL_GYM.items.map { it.name },
+    val preferredDurationMinutes: Int = 60,
+    val injuryAreas: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun resolvedEquipmentSet(): Set<EquipmentItem> {
+        val parsed = availableEquipment.mapNotNull { EquipmentItem.safeValueOf(it) }.toSet()
+        return if (parsed.isEmpty()) EquipmentPreset.safeValueOf(equipmentPreset).items
+        else parsed + EquipmentItem.BODYWEIGHT
+    }
+
+    fun resolvedInjuryAreas(): Set<InjuryArea> =
+        injuryAreas.mapNotNull { InjuryArea.safeValueOf(it) }.toSet()
+}
 
 @Keep
 @IgnoreExtraProperties

@@ -303,7 +303,12 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         reminderEnabled: Boolean? = null,
         reminderHour: Int? = null,
         reminderMinute: Int? = null,
-        reminderDays: List<String>? = null
+        reminderDays: List<String>? = null,
+        experienceLevel: ExperienceLevel? = null,
+        equipmentPreset: EquipmentPreset? = null,
+        availableEquipment: List<String>? = null,
+        preferredDurationMinutes: Int? = null,
+        injuryAreas: List<String>? = null
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -317,6 +322,11 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
                 reminderHour?.let { put("reminderHour", it.coerceIn(0, 23)) }
                 reminderMinute?.let { put("reminderMinute", it.coerceIn(0, 59)) }
                 reminderDays?.let { put("reminderDays", it.take(7)) }
+                experienceLevel?.let { put("experienceLevel", it.name) }
+                equipmentPreset?.let { put("equipmentPreset", it.name) }
+                availableEquipment?.let { put("availableEquipment", it.distinct().take(12)) }
+                preferredDurationMinutes?.let { put("preferredDurationMinutes", it.coerceIn(15, 120)) }
+                injuryAreas?.let { put("injuryAreas", it.distinct().take(6)) }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             db.collection("users").document(uid).update(updates).await()
@@ -404,7 +414,8 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
                 notes = exercise.notes.trim().take(500),
                 youtubeUrl = exercise.youtubeUrl.trim().take(300)
             )
-            if (isNew) {
+            val shouldCreate = isNew || !docRef.get().await().exists()
+            if (shouldCreate) {
                 docRef.set(exerciseToCreateMap(uid, safe)).await()
             } else {
                 docRef.update(

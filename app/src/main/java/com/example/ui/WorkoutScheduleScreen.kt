@@ -134,7 +134,10 @@ fun WorkoutScheduleScreen(
     resumeTick: Int = 0,
     todayKeyOverride: String? = null,
     weekOffset: Int? = null,
-    onWeekOffsetChange: ((Int) -> Unit)? = null
+    onWeekOffsetChange: ((Int) -> Unit)? = null,
+    equipmentSummaryLabel: String = "Full Commercial Gym",
+    onOpenEquipmentSetup: () -> Unit = {},
+    onLaunchProgramWizard: () -> Unit = {}
 ) {
     val ext = LocalScienceLiftColors.current
     val haptic = LocalHapticFeedback.current
@@ -651,12 +654,21 @@ fun WorkoutScheduleScreen(
         ProgramSwitcherDialog(
             programs = allPrograms,
             activeId = activeProgram?.id.orEmpty(),
+            equipmentSummaryLabel = equipmentSummaryLabel,
             onSelect = { id ->
                 onSwitchProgram(id)
                 showProgramSwitcher = false
             },
             onDeleteCustom = { id ->
                 onDeleteCustomProgram(id)
+            },
+            onOpenEquipmentSetup = {
+                showProgramSwitcher = false
+                onOpenEquipmentSetup()
+            },
+            onLaunchProgramWizard = {
+                showProgramSwitcher = false
+                onLaunchProgramWizard()
             },
             onCreateNew = {
                 showProgramSwitcher = false
@@ -1281,8 +1293,11 @@ private fun SwapScheduleDayDialog(
 private fun ProgramSwitcherDialog(
     programs: List<WorkoutProgram>,
     activeId: String,
+    equipmentSummaryLabel: String,
     onSelect: (String) -> Unit,
     onDeleteCustom: (String) -> Unit,
+    onOpenEquipmentSetup: () -> Unit,
+    onLaunchProgramWizard: () -> Unit,
     onCreateNew: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1296,10 +1311,73 @@ private fun ProgramSwitcherDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Quick Gym Equipment Access Row
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenEquipmentSetup() }
+                        .testTag("switcher_equipment_setup_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FitnessCenter,
+                            contentDescription = "Gym equipment",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "My Gym Equipment",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = equipmentSummaryLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Edit gym equipment",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Guided Program Recommender CTA
+                Button(
+                    onClick = onLaunchProgramWizard,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("switcher_guided_program_wizard_btn")
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Get a New Program (Guided)", fontWeight = FontWeight.Bold)
+                }
+
+                HorizontalDivider(color = ext.cardBorder)
+
                 programs.forEach { prog ->
                     val selected = prog.id == activeId
                     Surface(
@@ -1343,11 +1421,14 @@ private fun ProgramSwitcherDialog(
                 }
                 OutlinedButton(
                     onClick = onCreateNew,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("switcher_build_from_scratch_btn")
                 ) {
                     Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Create Custom Split")
+                    Text("Build Program From Scratch")
                 }
             }
         },
@@ -1379,7 +1460,7 @@ private fun ProgramSwitcherDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CreateCustomRoutineDialog(
+internal fun CreateCustomRoutineDialog(
     onCreate: (String, FitnessGoal, List<DayTemplate>) -> Unit,
     onDismiss: () -> Unit
 ) {
