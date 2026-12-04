@@ -4,6 +4,12 @@ All notable changes to **ScienceLift** are documented in this file.
 
 > **How automatic release notes work:** When you bump `versionName` in `app/build.gradle.kts` (for example, to `"1.4"`) and add a matching `## [1.4]` section at the top of this file before pushing to GitHub, the GitHub Actions workflow automatically uses that section as the GitHub Release notes.
 
+## [2.0.1] - One-Tap Form Video Playback & Equipment Sheet Navigation Polish
+
+### Fixed & Improved
+- **One-Tap Form Video Playback:** Tapping the **Play** button on an Exercise Form Guide now immediately starts YouTube playback on a single tap instead of requiring a second tap inside the embedded player, while still keeping WebView lazy-loaded until requested.
+- **Sticky Back Button & Pinned Save Footer on My Gym Equipment:** Added a sticky top header with a dedicated **Back** button and pinned the **Save Equipment Preferences** / **Save & Adapt** buttons to the bottom footer so navigation and saving stay visible while scrolling.
+
 ## [2.0.0] - Smart Program Recommender, Gym Equipment Engine & Biomechanical Exercise Swapping
 
 ### Added

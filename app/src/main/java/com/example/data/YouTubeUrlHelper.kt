@@ -115,8 +115,12 @@ object YouTubeUrlHelper {
      * Generates a minimal, strictly validated HTML iframe wrapper for WebView playback
      * using only the canonical embed URL produced by [parseAndValidate].
      */
-    fun buildSafeEmbedHtml(media: ValidatedYouTubeMedia): String {
-        val safeSrc = media.embedUrl
+    fun buildSafeEmbedHtml(media: ValidatedYouTubeMedia, autoplay: Boolean = false): String {
+        val safeSrc = if (autoplay && !media.embedUrl.contains("autoplay=")) {
+            "${media.embedUrl}&autoplay=1"
+        } else {
+            media.embedUrl
+        }
         return """
             <!DOCTYPE html>
             <html>

@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FitnessCenter
@@ -30,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -81,34 +83,60 @@ fun EquipmentSetupSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Sticky Header with Back Button
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 16.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("equipment_sheet_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 Icon(
                     imageVector = Icons.Rounded.FitnessCenter,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
                 )
-                Column {
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "My Gym Equipment",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Used for generated programs & smart exercise swaps",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
+            HorizontalDivider(color = ext.cardBorder)
+
+            // Scrollable Equipment & Injury Options
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             Text(
                 text = "QUICK PRESETS",
                 style = MaterialTheme.typography.labelMedium,
@@ -247,47 +275,56 @@ fun EquipmentSetupSheet(
                     )
                 }
             }
+            } // end scrollable options Column
 
-            Spacer(Modifier.height(4.dp))
+            HorizontalDivider(color = ext.cardBorder)
 
-            Button(
-                onClick = {
-                    onSave(selectedPreset, selectedEquipment, selectedInjuries, false)
-                },
+            // Pinned Save Actions Footer
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("save_equipment_button"),
-                shape = RoundedCornerShape(14.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Save Equipment Preferences", fontWeight = FontWeight.SemiBold)
-            }
-
-            if (!activeProgramName.isNullOrBlank()) {
-                OutlinedButton(
+                Button(
                     onClick = {
-                        onSave(selectedPreset, selectedEquipment, selectedInjuries, true)
+                        onSave(selectedPreset, selectedEquipment, selectedInjuries, false)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .testTag("save_and_adapt_split_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ext.emeraldBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.emerald)
+                        .testTag("save_equipment_button"),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoFixHigh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Save & Adapt \"$activeProgramName\"",
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text("Save Equipment Preferences", fontWeight = FontWeight.SemiBold)
+                }
+
+                if (!activeProgramName.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            onSave(selectedPreset, selectedEquipment, selectedInjuries, true)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("save_and_adapt_split_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ext.emeraldBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.emerald)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoFixHigh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Save & Adapt \"$activeProgramName\"",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

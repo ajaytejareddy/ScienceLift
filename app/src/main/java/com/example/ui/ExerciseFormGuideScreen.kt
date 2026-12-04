@@ -805,7 +805,7 @@ private fun EmbeddedYouTubePlayer(
     exerciseName: String
 ) {
     val context = LocalContext.current
-    val html = remember(media.embedUrl) { YouTubeUrlHelper.buildSafeEmbedHtml(media) }
+    val html = remember(media.embedUrl) { YouTubeUrlHelper.buildSafeEmbedHtml(media, autoplay = true) }
     val posterUrl = remember(media.thumbnailUrl, exerciseId, exerciseName) {
         media.thumbnailUrl ?: com.example.data.ExerciseCatalogData.poseImageUrlsFor(exerciseId, exerciseName)?.first
     }
@@ -939,7 +939,7 @@ private fun EmbeddedYouTubePlayer(
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
-                                mediaPlaybackRequiresUserGesture = true
+                                mediaPlaybackRequiresUserGesture = false
                                 allowFileAccess = false
                                 allowContentAccess = false
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
