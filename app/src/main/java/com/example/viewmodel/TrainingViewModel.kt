@@ -10,6 +10,7 @@ import com.example.data.ActiveWorkoutDraftStore
 import com.example.data.ActivityType
 import com.example.data.AiProgressReview
 import com.example.data.AnalyticsTimeframe
+import com.example.data.BodyWeightEntry
 import com.example.data.DayTemplate
 import com.example.data.EffortLevel
 import com.google.firebase.Firebase
@@ -47,10 +48,14 @@ import com.example.data.TargetMuscleShare
 import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
 import com.example.data.UserProfile
+import com.example.data.WeightTimeframe
+import com.example.data.WeightTrendCalculator
+import com.example.data.WeightTrendSnapshot
 import com.example.data.WizardInputState
 import com.example.data.WorkoutProgram
 import com.example.data.WorkoutSession
 import com.example.data.currentWeekKey
+import com.example.data.parseDateKeyMillis
 import com.example.data.todayDayKey
 import com.example.data.weekKeyForCalendar
 import com.example.ui.theme.ThemeMode
@@ -98,7 +103,8 @@ class TrainingViewModel(
             goal = FitnessGoal.LOSE_FAT.name,
             activeProgramId = "prog_ulppl",
             unitSystem = UnitSystem.LBS.name,
-            reminderDays = listOf("MON", "TUE", "THU", "FRI", "SAT")
+            reminderDays = listOf("MON", "TUE", "THU", "FRI", "SAT"),
+            targetWeightLbs = 190.0
         )
     )
     private val _demoPrograms = MutableStateFlow<List<WorkoutProgram>>(
@@ -109,6 +115,9 @@ class TrainingViewModel(
     )
     private val _demoWorkouts = MutableStateFlow(if (isDemoMode) buildDemoWorkouts() else emptyList())
     private val _demoAiReviews = MutableStateFlow<List<AiProgressReview>>(emptyList())
+    private val _demoWeightLogs = MutableStateFlow(
+        if (isDemoMode) WeightTrendCalculator.buildDemoWeightLogs("demo_local") else emptyList()
+    )
 
     private val _initError = MutableStateFlow<String?>(null)
     val initError: StateFlow<String?> = _initError.asStateFlow()
@@ -175,6 +184,29 @@ class TrainingViewModel(
         if (isDemoMode) _demoAiReviews.map<List<AiProgressReview>, UiState<List<AiProgressReview>>> { UiState.Success(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(emptyList()))
         else observeWithRetry("Failed to load AI reviews") { repo!!.observeAiReviews() }
+
+    val weightLogsState: StateFlow<UiState<List<BodyWeightEntry>>> =
+        if (isDemoMode) _demoWeightLogs.map<List<BodyWeightEntry>, UiState<List<BodyWeightEntry>>> { UiState.Success(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(_demoWeightLogs.value))
+        else observeWithRetry("Failed to load weight history") { repo!!.observeWeightLogs() }
+
+    private val _weightTimeframe = MutableStateFlow(WeightTimeframe.ONE_MONTH)
+    val weightTimeframe: StateFlow<WeightTimeframe> = _weightTimeframe.asStateFlow()
+
+    val weightTrendState: StateFlow<WeightTrendSnapshot> = combine(
+        weightLogsState,
+        weightTimeframe,
+        userProfileState
+    ) { logsRes, timeframe, profileRes ->
+        val logs = (logsRes as? UiState.Success)?.data.orEmpty()
+        val profile = (profileRes as? UiState.Success)?.data
+        WeightTrendCalculator.compute(
+            entries = logs,
+            timeframe = timeframe,
+            goal = FitnessGoal.safeValueOf(profile?.goal),
+            targetWeightLbs = profile?.targetWeightLbs ?: 0.0
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), WeightTrendSnapshot())
 
     val themeMode: StateFlow<ThemeMode> = prefs.themeMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ThemeMode.DARK)
@@ -519,6 +551,104 @@ class TrainingViewModel(
 
     fun setAnalyticsTimeframe(timeframe: AnalyticsTimeframe) {
         viewModelScope.launch { prefs.setAnalyticsTimeframe(timeframe) }
+    }
+
+    fun setWeightTimeframe(timeframe: WeightTimeframe) {
+        _weightTimeframe.value = timeframe
+    }
+
+    fun logBodyWeight(
+        dateKey: String,
+        weightInDisplayUnit: Double,
+        notes: String = "",
+        targetWeightInDisplayUnit: Double? = null,
+        clearTargetWeight: Boolean = false,
+        inputUnit: UnitSystem = currentUnitSystem()
+    ) {
+        val displayUnit = currentUnitSystem()
+        val weightLbs = inputUnit.toLbs(weightInDisplayUnit)
+        if (weightLbs < 40.0 || weightLbs > 1500.0) {
+            val minLabel = inputUnit.formatBodyWeight(40.0)
+            val maxLabel = inputUnit.formatBodyWeight(1500.0)
+            _statusMessage.value = "Enter a valid weight between $minLabel and $maxLabel ${inputUnit.suffix.lowercase(Locale.US)}."
+            return
+        }
+        val cleanDateKey = dateKey.trim()
+        if (parseDateKeyMillis(cleanDateKey) == null) {
+            _statusMessage.value = "Please pick a valid date."
+            return
+        }
+        val resolvedTargetLbs: Double? = when {
+            clearTargetWeight -> 0.0
+            targetWeightInDisplayUnit != null && targetWeightInDisplayUnit > 0.0 -> {
+                inputUnit.toLbs(targetWeightInDisplayUnit).takeIf { it in 40.0..1500.0 }
+            }
+            else -> null
+        }
+
+        val primaryFormatted = "${displayUnit.formatBodyWeight(weightLbs)} ${displayUnit.suffix.lowercase(Locale.US)}"
+        val formattedWeight = if (inputUnit != displayUnit) {
+            "$primaryFormatted (${inputUnit.formatBodyWeight(weightLbs)} ${inputUnit.suffix.lowercase(Locale.US)})"
+        } else {
+            primaryFormatted
+        }
+
+        if (isDemoMode) {
+            val nowTs = Timestamp.now()
+            val entry = BodyWeightEntry(
+                id = cleanDateKey,
+                userId = "demo_local",
+                dateKey = cleanDateKey,
+                weightLbs = weightLbs,
+                notes = notes.trim().take(200),
+                source = "MANUAL",
+                createdAt = nowTs,
+                updatedAt = nowTs
+            )
+            _demoWeightLogs.update { list ->
+                (list.filterNot { it.dateKey == cleanDateKey } + entry)
+                    .sortedByDescending { it.dateKey }
+            }
+            if (resolvedTargetLbs != null) {
+                _demoProfile.update { it.copy(targetWeightLbs = resolvedTargetLbs) }
+            }
+            _statusMessage.value = "Logged $formattedWeight"
+            return
+        }
+
+        viewModelScope.launch {
+            val res = repo!!.saveWeightEntry(
+                dateKey = cleanDateKey,
+                weightLbs = weightLbs,
+                notes = notes
+            )
+            if (res.isSuccess) {
+                if (resolvedTargetLbs != null) {
+                    repo.updateProfilePreferences(targetWeightLbs = resolvedTargetLbs)
+                }
+                _statusMessage.value = "Logged $formattedWeight"
+            } else {
+                _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to save weight"
+            }
+        }
+    }
+
+    fun deleteBodyWeightEntry(dateKey: String) {
+        val cleanDateKey = dateKey.trim()
+        if (cleanDateKey.isBlank()) return
+        if (isDemoMode) {
+            _demoWeightLogs.update { list -> list.filterNot { it.dateKey == cleanDateKey } }
+            _statusMessage.value = "Weigh-in removed"
+            return
+        }
+        viewModelScope.launch {
+            val res = repo!!.deleteWeightEntry(cleanDateKey)
+            _statusMessage.value = if (res.isSuccess) {
+                "Weigh-in removed"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to delete weigh-in"
+            }
+        }
     }
 
     fun setRestTimerAlert(enabled: Boolean) {
@@ -2632,7 +2762,8 @@ class TrainingViewModel(
                 recentSessions = sessions,
                 muscleWeeklySets = muscleSets,
                 unitSystem = unit,
-                healthMetrics = healthConnectState.value.metrics.takeIf { it.hasAnyMetric }
+                healthMetrics = healthConnectState.value.metrics.takeIf { it.hasAnyMetric },
+                weightTrendContext = weightTrendState.value.toCoachContextString(unit)
             )
             if (result.isSuccess) {
                 val review = result.getOrThrow()
@@ -2742,9 +2873,15 @@ class TrainingViewModel(
             val profile = (userProfileState.value as? UiState.Success)?.data
             val goal = FitnessGoal.safeValueOf(profile?.goal)
             val stats = analyticsState.value
+            val unit = UnitSystem.safeValueOf(profile?.unitSystem)
             val baseSummary = "${stats.workoutsThisWeek}/${stats.scheduledWorkoutsThisWeek} workouts this week, ${stats.totalPrs} total PRs, top muscles trained: ${stats.muscleWeeklySets.entries.sortedByDescending { it.value }.take(4).joinToString { "${it.key} (${it.value} sets)" }}"
             val healthContext = healthConnectState.value.metrics.toCoachContextString()
-            val summary = if (!healthContext.isNullOrBlank()) "$baseSummary. Wearable biometrics (Health Connect): $healthContext" else baseSummary
+            val weightContext = weightTrendState.value.toCoachContextString(unit)
+            val summary = buildList {
+                add(baseSummary)
+                if (weightContext.isNotBlank()) add("Body weight trend: $weightContext")
+                if (!healthContext.isNullOrBlank()) add("Wearable biometrics (Health Connect): $healthContext")
+            }.joinToString(". ")
             var finalReply = ""
             try {
                 aiRepo.streamCoachResponse(

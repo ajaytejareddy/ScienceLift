@@ -52,9 +52,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.ActivityType
 import com.example.data.AnalyticsTimeframe
+import com.example.data.BodyWeightEntry
 import com.example.data.ScheduleReorderHelper
 import com.example.data.TrainingAnalyticsCalculator
 import com.example.data.UnitSystem
+import com.example.data.WeightTimeframe
+import com.example.data.WeightTrendSnapshot
 import com.example.data.WorkoutSession
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricSmall
@@ -74,7 +77,11 @@ fun ProgressAnalyticsScreen(
     onShareSession: (WorkoutSession) -> Unit,
     onDeleteSession: (String) -> Unit,
     onRescheduleSessionDate: (WorkoutSession, Long) -> Unit = { _, _ -> },
-    onReviewSession: ((WorkoutSession) -> Unit)? = null
+    onReviewSession: ((WorkoutSession) -> Unit)? = null,
+    weightTrend: WeightTrendSnapshot = WeightTrendSnapshot(),
+    weightEntries: List<BodyWeightEntry> = emptyList(),
+    onSelectWeightTimeframe: (WeightTimeframe) -> Unit = {},
+    onOpenLogWeight: (String?) -> Unit = {}
 ) {
     val ext = LocalScienceLiftColors.current
     val filteredWorkouts = remember(workouts, selectedTimeframe) {
@@ -117,6 +124,17 @@ fun ProgressAnalyticsScreen(
                         onSelect = onSelectTimeframe
                     )
                 }
+            }
+
+            // 0. Body Weight Trend Graph & Weigh-In History Card
+            item {
+                BodyWeightProgressSection(
+                    trend = weightTrend,
+                    allEntries = weightEntries,
+                    unitSystem = unitSystem,
+                    onSelectTimeframe = onSelectWeightTimeframe,
+                    onOpenLogWeight = onOpenLogWeight
+                )
             }
 
             // 1. Estimated 1RM Strength Progression Card

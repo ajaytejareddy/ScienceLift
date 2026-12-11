@@ -36,6 +36,20 @@ enum class UnitSystem(val suffix: String) {
     fun fromLbs(lbs: Double): Double =
         if (this == LBS) lbs else (lbs * 0.45359237 * 2.0).roundToInt() / 2.0
 
+    fun bodyWeightFromLbs(lbs: Double): Double {
+        val raw = if (this == LBS) lbs else lbs * 0.45359237
+        return (raw * 10.0).roundToInt() / 10.0
+    }
+
+    fun formatBodyWeight(lbs: Double): String =
+        String.format(Locale.US, "%.1f", bodyWeightFromLbs(lbs))
+
+    fun formatBodyWeightDelta(deltaLbs: Double): String {
+        val value = bodyWeightFromLbs(deltaLbs)
+        val sign = if (value > 0.0) "+" else ""
+        return "$sign${String.format(Locale.US, "%.1f", value)}"
+    }
+
     companion object {
         fun safeValueOf(raw: String?): UnitSystem =
             entries.firstOrNull { it.name == raw } ?: LBS
@@ -286,6 +300,7 @@ data class UserProfile(
     val availableEquipment: List<String> = EquipmentPreset.FULL_GYM.items.map { it.name },
     val preferredDurationMinutes: Int = 60,
     val injuryAreas: List<String> = emptyList(),
+    val targetWeightLbs: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -468,6 +483,19 @@ data class AiProgressReview(
 
 @Keep
 @IgnoreExtraProperties
+data class BodyWeightEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dateKey: String = todayDateKey(),
+    val weightLbs: Double = 0.0,
+    val notes: String = "",
+    val source: String = "MANUAL",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class SocialPost(
     @DocumentId val id: String = "",
     val authorId: String = "",
@@ -529,6 +557,46 @@ fun weekKeyForCalendar(cal: Calendar): String {
 }
 
 fun currentWeekKey(): String = weekKeyForCalendar(Calendar.getInstance())
+
+fun dateKeyForMillis(millis: Long): String {
+    val cal = Calendar.getInstance(Locale.US).apply { timeInMillis = millis }
+    return String.format(
+        Locale.US,
+        "%04d-%02d-%02d",
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH)
+    )
+}
+
+fun todayDateKey(nowMillis: Long = System.currentTimeMillis()): String = dateKeyForMillis(nowMillis)
+
+fun dateKeyDaysAgo(daysAgo: Int, nowMillis: Long = System.currentTimeMillis()): String {
+    val cal = Calendar.getInstance(Locale.US).apply {
+        timeInMillis = nowMillis
+        add(Calendar.DAY_OF_YEAR, -daysAgo)
+    }
+    return dateKeyForMillis(cal.timeInMillis)
+}
+
+fun parseDateKeyMillis(dateKey: String): Long? {
+    val parts = dateKey.trim().split("-")
+    if (parts.size != 3) return null
+    val year = parts[0].toIntOrNull() ?: return null
+    val month = parts[1].toIntOrNull() ?: return null
+    val day = parts[2].toIntOrNull() ?: return null
+    if (month !in 1..12 || day !in 1..31) return null
+    return Calendar.getInstance(Locale.US).apply {
+        clear()
+        set(year, month - 1, day, 12, 0, 0)
+    }.timeInMillis
+}
+
+fun daysBetweenDateKeys(olderDateKey: String, newerDateKey: String): Int? {
+    val olderMs = parseDateKeyMillis(olderDateKey) ?: return null
+    val newerMs = parseDateKeyMillis(newerDateKey) ?: return null
+    return ((newerMs - olderMs) / 86_400_000.0).roundToInt()
+}
 
 fun generateFriendCode(uid: String): String {
     val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

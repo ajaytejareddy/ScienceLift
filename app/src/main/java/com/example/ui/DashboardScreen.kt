@@ -58,6 +58,7 @@ import com.example.data.HealthConnectUiState
 import com.example.data.ORDERED_DAYS
 import com.example.data.UnitSystem
 import com.example.data.UserProfile
+import com.example.data.WeightTrendSnapshot
 import com.example.data.WorkoutProgram
 import com.example.data.WorkoutSession
 import com.example.data.currentWeekKey
@@ -90,6 +91,8 @@ fun DashboardScreen(
     onOpenScheduleTab: () -> Unit,
     onOpenProgressTab: () -> Unit,
     onOpenAiCoach: () -> Unit,
+    weightTrend: WeightTrendSnapshot = WeightTrendSnapshot(),
+    onOpenLogWeight: () -> Unit = {},
     resumeTick: Int = 0
 ) {
     val ext = LocalScienceLiftColors.current
@@ -277,6 +280,15 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+
+            // Quick "Log your weight" daily check-in card
+            item {
+                QuickLogWeightCard(
+                    trend = weightTrend,
+                    unitSystem = unitSystem,
+                    onClick = onOpenLogWeight
+                )
             }
 
             // Health Connect Recovery & Wearables Card (WHOOP, Pixel Watch, Galaxy Watch)

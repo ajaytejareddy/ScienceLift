@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.AnalyticsTimeframe
 import com.example.data.UnitSystem
+import com.example.data.WeightChartPoint
 import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricLarge
 import com.example.ui.theme.MonoMetricSmall
@@ -453,6 +455,340 @@ fun MuscleVolumeBreakdown(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun BodyWeightTrendChart(
+    points: List<WeightChartPoint>,
+    unitSystem: UnitSystem,
+    targetWeightLbs: Double? = null,
+    modifier: Modifier = Modifier
+) {
+    if (points.isEmpty()) {
+        EmptyChartState(
+            "Log your first weigh-in to unlock your daily weight & 7-day trend graph.",
+            modifier
+        )
+        return
+    }
+
+    val ext = LocalScienceLiftColors.current
+    val primary = MaterialTheme.colorScheme.primary
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val rawDotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val surfaceBg = MaterialTheme.colorScheme.surface
+    val unitLabel = unitSystem.suffix.lowercase(java.util.Locale.US)
+
+    var selectedIdx by remember(points) { mutableIntStateOf(points.lastIndex) }
+    val safeIdx = selectedIdx.coerceIn(0, points.lastIndex)
+    val selected = points[safeIdx]
+
+    val rawMin = points.minOf { minOf(it.rawWeightLbs, it.rollingAvg7dLbs) }
+    val rawMax = points.maxOf { maxOf(it.rawWeightLbs, it.rollingAvg7dLbs) }
+    val combinedMin = if (targetWeightLbs != null && targetWeightLbs > 0.0) minOf(rawMin, targetWeightLbs) else rawMin
+    val combinedMax = if (targetWeightLbs != null && targetWeightLbs > 0.0) maxOf(rawMax, targetWeightLbs) else rawMax
+    val span = (combinedMax - combinedMin).coerceAtLeast(4.0)
+    val padVal = (span * 0.16).coerceAtLeast(1.0)
+    val minVal = (combinedMin - padVal).coerceAtLeast(0.0)
+    val maxVal = combinedMax + padVal
+    val range = (maxVal - minVal).coerceAtLeast(1.0)
+    val midVal = (minVal + maxVal) / 2.0
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        // Inspection Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = selected.fullLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (selected.notes.isNotBlank()) {
+                    Text(
+                        text = selected.notes,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 1
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Scale ${unitSystem.formatBodyWeight(selected.rawWeightLbs)}",
+                        style = MonoMetricSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "7d ${unitSystem.formatBodyWeight(selected.rollingAvg7dLbs)} $unitLabel",
+                        style = MonoMetricSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left Y-axis reference labels
+            Column(
+                modifier = Modifier
+                    .height(190.dp)
+                    .padding(vertical = 12.dp, horizontal = 2.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = unitSystem.formatBodyWeight(maxVal),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = unitSystem.formatBodyWeight(midVal),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = unitSystem.formatBodyWeight(minVal),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(190.dp)
+                    .pointerInput(points) {
+                        detectTapGestures { offset ->
+                            if (points.size == 1) {
+                                selectedIdx = 0
+                            } else {
+                                val padX = 14.dp.toPx()
+                                val usableW = (size.width - padX * 2).coerceAtLeast(1f)
+                                val step = usableW / (points.size - 1)
+                                val closest = points.indices.minByOrNull { idx ->
+                                    abs(offset.x - (padX + idx * step))
+                                } ?: points.lastIndex
+                                selectedIdx = closest
+                            }
+                        }
+                    }
+                    .testTag("body_weight_trend_canvas")
+            ) {
+                val padX = 14.dp.toPx()
+                val padY = 16.dp.toPx()
+                val usableW = (size.width - padX * 2).coerceAtLeast(1f)
+                val usableH = (size.height - padY * 2).coerceAtLeast(1f)
+
+                fun yForWeight(lbs: Double): Float {
+                    val norm = ((lbs - minVal) / range).toFloat().coerceIn(0f, 1f)
+                    return padY + usableH * (1f - norm)
+                }
+
+                // Horizontal reference grid lines
+                for (g in 0..2) {
+                    val y = padY + usableH * (g / 2f)
+                    drawLine(
+                        color = gridColor.copy(alpha = 0.45f),
+                        start = Offset(padX, y),
+                        end = Offset(size.width - padX, y),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                // Optional Goal Weight dashed reference line
+                if (targetWeightLbs != null && targetWeightLbs > 0.0) {
+                    val goalY = yForWeight(targetWeightLbs)
+                    drawLine(
+                        color = ext.emerald.copy(alpha = 0.8f),
+                        start = Offset(padX, goalY),
+                        end = Offset(size.width - padX, goalY),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                    )
+                }
+
+                val rawCoords = points.mapIndexed { idx, pt ->
+                    val x = if (points.size == 1) size.width / 2f else padX + (usableW * idx / (points.size - 1))
+                    Offset(x, yForWeight(pt.rawWeightLbs))
+                }
+                val trendCoords = points.mapIndexed { idx, pt ->
+                    val x = if (points.size == 1) size.width / 2f else padX + (usableW * idx / (points.size - 1))
+                    Offset(x, yForWeight(pt.rollingAvg7dLbs))
+                }
+
+                // Vertical inspection hairline at selected index
+                val selectedX = trendCoords[safeIdx].x
+                drawLine(
+                    color = primary.copy(alpha = 0.35f),
+                    start = Offset(selectedX, padY),
+                    end = Offset(selectedX, size.height - padY),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                )
+
+                // Subtle raw-weight connecting polyline
+                if (rawCoords.size >= 2) {
+                    val rawPath = Path().apply {
+                        moveTo(rawCoords.first().x, rawCoords.first().y)
+                        for (i in 1 until rawCoords.size) {
+                            lineTo(rawCoords[i].x, rawCoords[i].y)
+                        }
+                    }
+                    drawPath(
+                        path = rawPath,
+                        color = rawDotColor.copy(alpha = 0.35f),
+                        style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+
+                // Smooth 7-day rolling average curve + subtle gradient area fill
+                if (trendCoords.size >= 2) {
+                    val smoothTrendPath = Path().apply {
+                        moveTo(trendCoords.first().x, trendCoords.first().y)
+                        for (i in 1 until trendCoords.size) {
+                            val prev = trendCoords[i - 1]
+                            val curr = trendCoords[i]
+                            val midX = (prev.x + curr.x) / 2f
+                            cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                        }
+                    }
+
+                    val fillPath = Path().apply {
+                        addPath(smoothTrendPath)
+                        lineTo(trendCoords.last().x, size.height - padY)
+                        lineTo(trendCoords.first().x, size.height - padY)
+                        close()
+                    }
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(primary.copy(alpha = 0.24f), Color.Transparent),
+                            startY = padY,
+                            endY = size.height - padY
+                        )
+                    )
+
+                    drawPath(
+                        path = smoothTrendPath,
+                        color = primary,
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+
+                // Raw scale dots
+                rawCoords.forEachIndexed { idx, pt ->
+                    val isSel = idx == safeIdx
+                    drawCircle(
+                        color = if (isSel) onSurfaceColor else rawDotColor,
+                        radius = if (isSel) 4.dp.toPx() else 2.8.dp.toPx(),
+                        center = pt
+                    )
+                }
+
+                // Selected 7-day trend halo dot (and single-point dot)
+                val trendSel = trendCoords[safeIdx]
+                drawCircle(color = primary.copy(alpha = 0.24f), radius = 10.dp.toPx(), center = trendSel)
+                drawCircle(color = surfaceBg, radius = 5.5.dp.toPx(), center = trendSel)
+                drawCircle(color = primary, radius = 4.2.dp.toPx(), center = trendSel)
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        // X-axis date labels
+        if (points.size == 1) {
+            Box(modifier = Modifier.fillMaxWidth().padding(start = 34.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "${points.first().shortLabel} • Log a few more days to see your 7-day trend",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 36.dp, end = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = points.first().shortLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (points.size > 2) {
+                    Text(
+                        text = points[points.size / 2].shortLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = points.last().shortLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Compact legend row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WeightLegendItem(color = primary, label = "7-Day Trend")
+            WeightLegendItem(color = rawDotColor, label = "Daily Scale")
+            if (targetWeightLbs != null && targetWeightLbs > 0.0) {
+                WeightLegendItem(
+                    color = ext.emerald,
+                    label = "Goal ${unitSystem.formatBodyWeight(targetWeightLbs)}"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeightLegendItem(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Canvas(modifier = Modifier.size(8.dp)) {
+            drawCircle(color = color)
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

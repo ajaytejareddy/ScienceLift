@@ -240,6 +240,19 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeWeightLogs(): Flow<List<BodyWeightEntry>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/weightLogs"
+        emitAll(
+            db.collection("users").document(uid).collection("weightLogs")
+                .orderBy("dateKey", Query.Direction.DESCENDING)
+                .limit(365)
+                .snapshots()
+                .map { snap -> snap.toObjects(BodyWeightEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { handleStreamError(it, uid, path) }
+        )
+    }
+
     fun observeFriendsFeed(): Flow<List<SocialPost>> = flow {
         val uid = requireUserId()
         val path = "socialPosts"
@@ -308,7 +321,8 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         equipmentPreset: EquipmentPreset? = null,
         availableEquipment: List<String>? = null,
         preferredDurationMinutes: Int? = null,
-        injuryAreas: List<String>? = null
+        injuryAreas: List<String>? = null,
+        targetWeightLbs: Double? = null
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -327,6 +341,7 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
                 availableEquipment?.let { put("availableEquipment", it.distinct().take(12)) }
                 preferredDurationMinutes?.let { put("preferredDurationMinutes", it.coerceIn(15, 120)) }
                 injuryAreas?.let { put("injuryAreas", it.distinct().take(6)) }
+                targetWeightLbs?.let { put("targetWeightLbs", it.coerceIn(0.0, 1500.0)) }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             db.collection("users").document(uid).update(updates).await()
@@ -741,6 +756,72 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- BODY WEIGHT LOG MUTATIONS ---
+
+    suspend fun saveWeightEntry(
+        dateKey: String,
+        weightLbs: Double,
+        notes: String = "",
+        source: String = "MANUAL"
+    ): Result<Unit> {
+        var path = "users/unknown/weightLogs/$dateKey"
+        return try {
+            val uid = requireUserId()
+            val cleanDateKey = dateKey.trim()
+            require(cleanDateKey.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) { "Invalid date format." }
+            val safeWeight = ((weightLbs.coerceIn(40.0, 1500.0)) * 100.0).toInt() / 100.0
+            val cleanNotes = notes.trim().take(200)
+            val cleanSource = if (source == "HEALTH_CONNECT") "HEALTH_CONNECT" else "MANUAL"
+            path = "users/$uid/weightLogs/$cleanDateKey"
+            val docRef = db.collection("users").document(uid).collection("weightLogs").document(cleanDateKey)
+            val exists = docRef.get().await().exists()
+            if (exists) {
+                docRef.update(
+                    mapOf(
+                        "weightLbs" to safeWeight,
+                        "notes" to cleanNotes,
+                        "source" to cleanSource,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "dateKey" to cleanDateKey,
+                        "weightLbs" to safeWeight,
+                        "notes" to cleanNotes,
+                        "source" to cleanSource,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWeightEntry(dateKey: String): Result<Unit> {
+        var path = "users/unknown/weightLogs/$dateKey"
+        return try {
+            val uid = requireUserId()
+            val cleanDateKey = dateKey.trim()
+            path = "users/$uid/weightLogs/$cleanDateKey"
+            db.collection("users").document(uid).collection("weightLogs").document(cleanDateKey).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

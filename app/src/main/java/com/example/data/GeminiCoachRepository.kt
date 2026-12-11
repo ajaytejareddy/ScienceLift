@@ -274,7 +274,8 @@ class GeminiCoachRepository {
         recentSessions: List<WorkoutSession>,
         muscleWeeklySets: Map<String, Int>,
         unitSystem: UnitSystem,
-        healthMetrics: HealthMetricsSnapshot? = null
+        healthMetrics: HealthMetricsSnapshot? = null,
+        weightTrendContext: String = ""
     ): Result<AiProgressReview> {
         return try {
             val prompt = buildString {
@@ -282,6 +283,12 @@ class GeminiCoachRepository {
                 appendLine("Athlete Goal: ${goal.label} (${goal.subtitle})")
                 appendLine("Preferred Weight Unit: ${unitSystem.suffix}")
                 appendLine("Active Split: ${program?.name ?: "Custom"} (${program?.phaseLabel ?: ""})")
+                if (weightTrendContext.isNotBlank()) {
+                    appendLine()
+                    appendLine("Body Weight Trend Data:")
+                    appendLine("- $weightTrendContext")
+                    appendLine("- Factor body weight trajectory and weekly rate of change alongside strength progression when evaluating progress toward ${goal.label}.")
+                }
                 val healthContext = healthMetrics?.toCoachContextString()
                 if (!healthContext.isNullOrBlank()) {
                     appendLine()

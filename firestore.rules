@@ -105,6 +105,7 @@ service cloud.firestore {
              (!('availableEquipment' in data) || (data.availableEquipment is list && data.availableEquipment.size() <= 12 && (data.availableEquipment.size() == 0 || data.availableEquipment[0] is string))) &&
              (!('preferredDurationMinutes' in data) || (data.preferredDurationMinutes is int && data.preferredDurationMinutes >= 15 && data.preferredDurationMinutes <= 120)) &&
              (!('injuryAreas' in data) || (data.injuryAreas is list && data.injuryAreas.size() <= 6 && (data.injuryAreas.size() == 0 || data.injuryAreas[0] is string))) &&
+             (!('targetWeightLbs' in data) || (data.targetWeightLbs is number && data.targetWeightLbs >= 0 && data.targetWeightLbs <= 1500)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -186,6 +187,16 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidWeightLog(data, dateKey) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') && data.dateKey == dateKey &&
+             data.weightLbs is number && data.weightLbs >= 40 && data.weightLbs <= 1500 &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 200)) &&
+             (!('source' in data) || data.source in ['MANUAL', 'HEALTH_CONNECT']) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidSocialPost(data) {
       return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
@@ -242,7 +253,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'friendCode', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'friendCode', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'experienceLevel', 'equipmentPreset', 'availableEquipment', 'preferredDurationMinutes', 'injuryAreas', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'friendCode', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'experienceLevel', 'equipmentPreset', 'availableEquipment', 'preferredDurationMinutes', 'injuryAreas', 'targetWeightLbs', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isAllowlisted() &&
@@ -252,7 +263,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().friendCode == existing().friendCode &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'experienceLevel', 'equipmentPreset', 'availableEquipment', 'preferredDurationMinutes', 'injuryAreas', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'goal', 'activeProgramId', 'unitSystem', 'friendUids', 'reminderEnabled', 'reminderHour', 'reminderMinute', 'reminderDays', 'experienceLevel', 'equipmentPreset', 'availableEquipment', 'preferredDurationMinutes', 'injuryAreas', 'targetWeightLbs', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -345,6 +356,30 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['recommendations', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(insightId);
+      }
+
+      // Daily Body Weight Logs (YYYY-MM-DD document IDs)
+      match /weightLogs/{dateKey} {
+        allow get: if isOwner(userId) && isValidId(dateKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(dateKey) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'dateKey', 'weightLbs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dateKey', 'weightLbs', 'notes', 'source', 'createdAt', 'updatedAt']) &&
+                         isValidWeightLog(incoming(), dateKey);
+
+        allow update: if isAllowlisted() &&
+                         isValidWeightLog(incoming(), dateKey) &&
+                         isOwner(userId) &&
+                         isValidId(dateKey) &&
+                         incoming().userId == existing().userId &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['weightLbs', 'notes', 'source', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(dateKey);
       }
     }
 

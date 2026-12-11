@@ -98,6 +98,7 @@ import com.example.ui.DashboardScreen
 import com.example.ui.EquipmentSetupSheet
 import com.example.ui.ExerciseFormGuideScreen
 import com.example.ui.ForceUpdateScreen
+import com.example.ui.LogWeightBottomSheet
 import com.example.ui.FriendsSocialScreen
 import com.example.ui.InviteOnlyAccessScreen
 import com.example.ui.OwnerBetaAdminScreen
@@ -437,6 +438,8 @@ private fun AuthenticatedScienceLiftApp(
     val exercisesState by trainingVm.exercisesState.collectAsStateWithLifecycle()
     val workoutsState by trainingVm.workoutsState.collectAsStateWithLifecycle()
     val aiReviewsState by trainingVm.aiReviewsState.collectAsStateWithLifecycle()
+    val weightLogsState by trainingVm.weightLogsState.collectAsStateWithLifecycle()
+    val weightTrend by trainingVm.weightTrendState.collectAsStateWithLifecycle()
     val activeProgram by trainingVm.activeProgram.collectAsStateWithLifecycle()
     val analytics by trainingVm.analyticsState.collectAsStateWithLifecycle()
     val analyticsTimeframe by trainingVm.analyticsTimeframe.collectAsStateWithLifecycle()
@@ -473,6 +476,7 @@ private fun AuthenticatedScienceLiftApp(
     val exercises = (exercisesState as? UiState.Success)?.data.orEmpty()
     val workouts = (workoutsState as? UiState.Success)?.data.orEmpty()
     val aiReviews = (aiReviewsState as? UiState.Success)?.data.orEmpty()
+    val weightEntries = (weightLogsState as? UiState.Success)?.data.orEmpty()
     val friendsFeed = (friendsFeedState as? UiState.Success)?.data.orEmpty()
     val communityFeed = (communityFeedState as? UiState.Success)?.data.orEmpty()
     val comments = (activeCommentsState as? UiState.Success)?.data.orEmpty()
@@ -491,6 +495,8 @@ private fun AuthenticatedScienceLiftApp(
     var showProgramWizard by rememberSaveable { mutableStateOf(false) }
     var showEquipmentSheet by rememberSaveable { mutableStateOf(false) }
     var showBuildCustomFromProfile by rememberSaveable { mutableStateOf(false) }
+    var showLogWeightSheet by rememberSaveable { mutableStateOf(false) }
+    var logWeightInitialDateKey by rememberSaveable { mutableStateOf<String?>(null) }
     var formGuideExerciseRef by remember { mutableStateOf<Pair<String, String>?>(null) }
     var resumeTick by remember { mutableIntStateOf(0) }
 
@@ -1024,6 +1030,11 @@ private fun AuthenticatedScienceLiftApp(
                                 onOpenScheduleTab = { selectedTab = MainTab.WORKOUT },
                                 onOpenProgressTab = { selectedTab = MainTab.PROGRESS },
                                 onOpenAiCoach = { showAiCoach = true },
+                                weightTrend = weightTrend,
+                                onOpenLogWeight = {
+                                    logWeightInitialDateKey = null
+                                    showLogWeightSheet = true
+                                },
                                 resumeTick = resumeTick
                             )
 
@@ -1088,6 +1099,13 @@ private fun AuthenticatedScienceLiftApp(
                                     if (session.id.isNotBlank()) {
                                         reviewingWorkoutSessionId = session.id
                                     }
+                                },
+                                weightTrend = weightTrend,
+                                weightEntries = weightEntries,
+                                onSelectWeightTimeframe = trainingVm::setWeightTimeframe,
+                                onOpenLogWeight = { dateKey ->
+                                    logWeightInitialDateKey = dateKey
+                                    showLogWeightSheet = true
                                 }
                             )
 
@@ -1237,6 +1255,30 @@ private fun AuthenticatedScienceLiftApp(
                 selectedTab = MainTab.WORKOUT
             },
             onDismiss = { showBuildCustomFromProfile = false }
+        )
+    }
+
+    if (showLogWeightSheet) {
+        LogWeightBottomSheet(
+            entries = weightEntries,
+            unitSystem = unitSystem,
+            currentTargetWeightLbs = profile?.targetWeightLbs ?: 0.0,
+            initialDateKey = logWeightInitialDateKey,
+            onDismiss = {
+                showLogWeightSheet = false
+                logWeightInitialDateKey = null
+            },
+            onSave = { dateKey, weightValue, inputUnit, notes, targetValue, clearTarget ->
+                trainingVm.logBodyWeight(
+                    dateKey = dateKey,
+                    weightInDisplayUnit = weightValue,
+                    notes = notes,
+                    targetWeightInDisplayUnit = targetValue,
+                    clearTargetWeight = clearTarget,
+                    inputUnit = inputUnit
+                )
+            },
+            onDelete = trainingVm::deleteBodyWeightEntry
         )
     }
     } // end else (main shell)

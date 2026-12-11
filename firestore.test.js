@@ -533,3 +533,122 @@ test("SocialPosts & Comments: audience queries succeed, unfiltered fails, self-k
       .get()
   );
 });
+
+test("WeightLogs & targetWeightLbs: owner CRUD works; cross-user, unauth, invalid bounds/dateKey denied", async () => {
+  await seedAllowlist({
+    [ALICE_EMAIL]: { enabled: true },
+    [BOB_EMAIL]: { enabled: true },
+  });
+
+  const alice = authedDb(ALICE_UID, ALICE_EMAIL);
+  const bob = authedDb(BOB_UID, BOB_EMAIL);
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const now = pastDate(8000);
+
+  // Create profile with optional targetWeightLbs
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Lifter",
+      friendCode: "SL-7K4M",
+      goal: "LOSE_FAT",
+      activeProgramId: "prog_ulppl",
+      unitSystem: "LBS",
+      friendUids: [],
+      reminderEnabled: true,
+      reminderHour: 18,
+      reminderMinute: 0,
+      reminderDays: ["MON"],
+      targetWeightLbs: 185.0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid targetWeightLbs update succeeds; negative or > 1500 fails
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).update({
+      targetWeightLbs: 180.5,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      targetWeightLbs: -10,
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).update({
+      targetWeightLbs: 2000,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  const weightRef = alice.collection("users").doc(ALICE_UID).collection("weightLogs").doc("2026-12-11");
+
+  // Owner create succeeds
+  await assertSucceeds(
+    weightRef.set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-11",
+      weightLbs: 198.2,
+      notes: "Morning fasted",
+      source: "MANUAL",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner get & list succeed
+  await assertSucceeds(weightRef.get());
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("weightLogs").get());
+
+  // Owner update succeeds
+  await assertSucceeds(
+    weightRef.update({
+      weightLbs: 197.8,
+      notes: "Updated morning weight",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Unauthenticated and cross-user reads/writes denied
+  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("weightLogs").doc("2026-12-11").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("weightLogs").doc("2026-12-11").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("weightLogs").get());
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).collection("weightLogs").doc("2026-12-11").update({
+      weightLbs: 150.0,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Invalid dateKey mismatch or out-of-range weight rejected
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("weightLogs").doc("2026-12-10").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-09",
+      weightLbs: 198.0,
+      notes: "",
+      source: "MANUAL",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("weightLogs").doc("2026-12-10").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-10",
+      weightLbs: 20.0,
+      notes: "",
+      source: "MANUAL",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(weightRef.delete());
+});
+

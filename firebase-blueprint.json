@@ -22,6 +22,7 @@
         "availableEquipment": { "type": "array", "description": "Optional bounded list of available equipment IDs (max 12)." },
         "preferredDurationMinutes": { "type": "integer", "description": "Optional preferred workout duration in minutes (30 or 60)." },
         "injuryAreas": { "type": "array", "description": "Optional bounded list of joint sensitivity / injury area IDs (max 6)." },
+        "targetWeightLbs": { "type": "number", "description": "Optional goal body weight in lbs (0 means unset)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
@@ -132,6 +133,21 @@
       },
       "required": ["userId", "headline", "summary", "readinessScore", "recommendations", "createdAt", "updatedAt"]
     },
+    "BodyWeightEntry": {
+      "title": "BodyWeightEntry",
+      "description": "Daily body weight log keyed by calendar date (YYYY-MM-DD) for trend tracking and 7-day rolling average analysis.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "dateKey": { "type": "string", "description": "Canonical calendar date YYYY-MM-DD matching the document ID." },
+        "weightLbs": { "type": "number", "description": "Canonical body weight stored in pounds (40-1500)." },
+        "notes": { "type": "string", "description": "Optional short note (e.g. Morning fasted)." },
+        "source": { "type": "string", "enum": ["MANUAL", "HEALTH_CONNECT"], "description": "Origin of the weigh-in entry." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "dateKey", "weightLbs", "createdAt", "updatedAt"]
+    },
     "SocialPost": {
       "title": "SocialPost",
       "description": "Shared workout summary, PR milestone, or cloneable routine posted to friends or community feed.",
@@ -226,6 +242,10 @@
     "/users/{userId}/insights/{insightId}": {
       "schema": { "$ref": "#/entities/AiProgressReview" },
       "description": "Saved Gemini AI adaptive progress reviews."
+    },
+    "/users/{userId}/weightLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/BodyWeightEntry" },
+      "description": "Owner-private daily body weight entries keyed by YYYY-MM-DD."
     },
     "/socialPosts/{postId}": {
       "schema": { "$ref": "#/entities/SocialPost" },

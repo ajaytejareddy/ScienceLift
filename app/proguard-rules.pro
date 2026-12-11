@@ -27,6 +27,7 @@
 -keepclassmembers class com.example.data.SocialPost { *; }
 -keepclassmembers class com.example.data.SocialComment { *; }
 -keepclassmembers class com.example.data.ClientAppConfig { *; }
+-keepclassmembers class com.example.data.BodyWeightEntry { *; }
 
 # Preserve Firebase App Check (provider factories, internal token storage/exchange, and registrars).
 # firebase-appcheck / recaptcha / playintegrity artifacts do not bundle consumer R8 keep rules,
