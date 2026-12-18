@@ -82,6 +82,7 @@ fun DashboardScreen(
     healthConnectState: HealthConnectUiState,
     hasActiveDraft: Boolean = false,
     activeDraftTitle: String? = null,
+    activeDraftStartedAtMillis: Long? = null,
     onResumeActiveWorkout: () -> Unit = {},
     onConnectHealthConnect: () -> Unit,
     onSyncHealthConnect: () -> Unit,
@@ -239,8 +240,17 @@ fun DashboardScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val priorDayLabel = remember(activeDraftStartedAtMillis, resumeTick) {
+                                        com.example.data.WorkoutIdleDurationTracker.formatPriorDayStartLabel(
+                                            activeDraftStartedAtMillis
+                                        )
+                                    }
                                     Text(
-                                        text = "Tap to resume your live set logger",
+                                        text = if (priorDayLabel != null) {
+                                            "Started $priorDayLabel • Tap to resume & save"
+                                        } else {
+                                            "Tap to resume your live set logger"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

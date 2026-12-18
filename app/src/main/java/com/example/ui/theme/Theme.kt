@@ -86,6 +86,9 @@ private val DarkColorScheme = darkColorScheme(
     onSurfaceVariant = TextSecondaryDark,
     outline = SlateBorder,
     outlineVariant = Color(0xFF1F2937),
+    inverseSurface = SlateSurfaceElevated,
+    inverseOnSurface = TextPrimaryDark,
+    inversePrimary = ElectricCobalt,
     error = EffortFailure,
     onError = Color(0xFF2B0707)
 )
@@ -109,6 +112,9 @@ private val LightColorScheme = lightColorScheme(
     onSurfaceVariant = TextSecondaryLight,
     outline = LabBorderLight,
     outlineVariant = Color(0xFFE2E8F0),
+    inverseSurface = Color(0xFF182234),
+    inverseOnSurface = Color(0xFFF8FAFC),
+    inversePrimary = ElectricCobalt,
     error = Color(0xFFDC2626),
     onError = Color.White
 )

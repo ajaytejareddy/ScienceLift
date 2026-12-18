@@ -385,33 +385,91 @@ object TrainingAnalyticsCalculator {
 
     /**
      * Recomputes per-set PR badges for a single exercise inside an active session.
-     * - First-ever baseline sessions (`historicalBest1Rm <= 0.0`) never mark sets as PRs
-     *   because there is no prior recorded personal best to beat yet.
-     * - When prior history exists (`historicalBest1Rm > 0.0`), only the single completed set
-     *   with the highest estimated 1RM strictly beating `historicalBest1Rm` earns the PR trophy
-     *   (earliest set wins exact ties).
+     * - First-ever baseline sessions (`historicalBest1Rm <= 0.0 && historicalBestWeightLbs <= 0.0`)
+     *   never mark sets as PRs because there is no prior recorded personal best to beat yet.
+     * - When prior history exists, a completed working set (`reps > 0 && weightLbs > 0.0`) earns a
+     *   PR trophy if it sets the session's best new all-time Estimated 1RM (strictly beating
+     *   `historicalBest1Rm`) OR the session's new Heaviest Weight (strictly beating
+     *   `historicalBestWeightLbs`; highest reps breaks ties at the same new max weight, then earliest).
      */
     fun recalculateExercisePrFlags(
         sets: List<LoggedSet>,
-        historicalBest1Rm: Double
+        historicalBest1Rm: Double,
+        historicalBestWeightLbs: Double = 0.0
     ): List<LoggedSet> {
-        if (historicalBest1Rm <= 0.0) {
+        if (historicalBest1Rm <= 0.0 && historicalBestWeightLbs <= 0.0) {
             return sets.map { if (it.hitPr) it.copy(hitPr = false) else it }
         }
-        var bestIndex = -1
+        var best1RmIndex = -1
         var bestOneRm = historicalBest1Rm + 0.01
+
+        var bestWeightIndex = -1
+        var bestWeight = historicalBestWeightLbs + 0.01
+        var bestWeightReps = 0
+
         sets.forEachIndexed { idx, set ->
-            if (set.completed) {
-                val e1rm = set.estimatedOneRm()
-                if (e1rm > bestOneRm) {
-                    bestOneRm = e1rm
-                    bestIndex = idx
+            if (set.completed && set.reps > 0 && set.weightLbs > 0.0) {
+                if (historicalBest1Rm > 0.0) {
+                    val e1rm = set.estimatedOneRm()
+                    if (e1rm > bestOneRm) {
+                        bestOneRm = e1rm
+                        best1RmIndex = idx
+                    }
+                }
+                if (historicalBestWeightLbs > 0.0) {
+                    if (set.weightLbs > bestWeight) {
+                        bestWeight = set.weightLbs
+                        bestWeightReps = set.reps
+                        bestWeightIndex = idx
+                    } else if (
+                        bestWeightIndex >= 0 &&
+                        kotlin.math.abs(set.weightLbs - bestWeight) <= 0.01 &&
+                        set.reps > bestWeightReps
+                    ) {
+                        bestWeightReps = set.reps
+                        bestWeightIndex = idx
+                    }
                 }
             }
         }
         return sets.mapIndexed { idx, set ->
-            val shouldBePr = idx == bestIndex
+            val shouldBePr = (idx == best1RmIndex) || (idx == bestWeightIndex)
             if (set.hitPr == shouldBePr) set else set.copy(hitPr = shouldBePr)
         }
     }
+
+    /**
+     * Classifies which personal record(s) an exercise achieved in the current session so the UI
+     * can distinguish a pure Heaviest Weight PR from an Estimated 1RM PR or a combined PR.
+     */
+    fun resolveExercisePrType(
+        sets: List<LoggedSet>,
+        historicalBest1Rm: Double,
+        historicalBestWeightLbs: Double
+    ): ExercisePrType {
+        if (historicalBest1Rm <= 0.0 && historicalBestWeightLbs <= 0.0) {
+            return ExercisePrType.NONE
+        }
+        val hit1Rm = historicalBest1Rm > 0.0 && sets.any { set ->
+            set.completed && set.reps > 0 && set.weightLbs > 0.0 &&
+                set.estimatedOneRm() > historicalBest1Rm + 0.01
+        }
+        val hitWeight = historicalBestWeightLbs > 0.0 && sets.any { set ->
+            set.completed && set.reps > 0 && set.weightLbs > 0.0 &&
+                set.weightLbs > historicalBestWeightLbs + 0.01
+        }
+        return when {
+            hit1Rm && hitWeight -> ExercisePrType.BOTH
+            hitWeight -> ExercisePrType.WEIGHT
+            hit1Rm -> ExercisePrType.ONE_RM
+            else -> ExercisePrType.NONE
+        }
+    }
+}
+
+enum class ExercisePrType(val badgeLabel: String) {
+    NONE(""),
+    WEIGHT("WEIGHT PR"),
+    ONE_RM("1RM PR"),
+    BOTH("PR")
 }

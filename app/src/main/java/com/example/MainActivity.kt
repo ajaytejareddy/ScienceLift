@@ -14,6 +14,7 @@ import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,12 +26,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
@@ -109,6 +115,7 @@ import com.example.ui.SoftUpdateBanner
 import com.example.ui.WorkoutCompleteScreen
 import com.example.ui.WorkoutDetailScreen
 import com.example.ui.WorkoutScheduleScreen
+import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.ScienceLiftTheme
 import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.SocialViewModel
@@ -634,6 +641,12 @@ private fun AuthenticatedScienceLiftApp(
                 orderedKeys = currentDraft.exercises.map { it.exerciseId to it.name }
             )
         }
+        val routineDiff = remember(matchedTemplateDay, currentDraft.exercises) {
+            com.example.data.WorkoutTemplateDiffHelper.analyzeChanges(
+                templateDay = matchedTemplateDay,
+                draftExercises = currentDraft.exercises
+            )
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             ActiveWorkoutScreen(
                 draft = currentDraft,
@@ -688,14 +701,23 @@ private fun AuthenticatedScienceLiftApp(
                 aiSwapError = aiSwapError,
                 onRequestAiSwapAlternatives = trainingVm::requestAiSwapSuggestions,
                 onClearAiSwap = trainingVm::clearAiSwapSuggestions,
-                onSwapExercise = trainingVm::swapExerciseInActiveWorkout
+                onSwapExercise = trainingVm::swapExerciseInActiveWorkout,
+                routineDiff = routineDiff,
+                routineDayTitle = matchedTemplateDay?.title ?: currentDraft.title,
+                onFinishWithTemplateUpdate = { checkInNotes, updateFuture ->
+                    trainingVm.finishActiveWorkout(
+                        sessionNotes = checkInNotes,
+                        updateFutureTemplate = updateFuture,
+                        onSaved = { showActiveWorkout = false }
+                    )
+                }
             )
-            SnackbarHost(
+            ScienceLiftSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 16.dp, end = 16.dp)
             )
         }
     } else if (completedSummary != null) {
@@ -740,12 +762,12 @@ private fun AuthenticatedScienceLiftApp(
                 },
                 onDone = { trainingVm.clearCompletedSummary() }
             )
-            SnackbarHost(
+            ScienceLiftSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 16.dp, end = 16.dp)
             )
         }
     } else if (showOwnerAdmin && isOwnerAdmin && !isDemoMode) {
@@ -823,12 +845,12 @@ private fun AuthenticatedScienceLiftApp(
                 },
                 onOpenExerciseGuide = { exId, exName -> formGuideExerciseRef = exId to exName }
             )
-            SnackbarHost(
+            ScienceLiftSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 16.dp, end = 16.dp)
             )
         }
     } else if (selectedDayTemplate != null) {
@@ -879,12 +901,12 @@ private fun AuthenticatedScienceLiftApp(
                     trainingVm.swapExerciseInTemplate(selectedDayTemplate.dayKey, idx, replacement)
                 }
             )
-            SnackbarHost(
+            ScienceLiftSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 124.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 16.dp, end = 16.dp)
             )
         }
         pendingReplaceWorkoutTarget?.let { (newDay, newTarget) ->
@@ -919,7 +941,12 @@ private fun AuthenticatedScienceLiftApp(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                ScienceLiftSnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            },
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -1021,6 +1048,7 @@ private fun AuthenticatedScienceLiftApp(
                                 healthConnectState = healthConnectState,
                                 hasActiveDraft = activeDraft != null,
                                 activeDraftTitle = activeDraft?.title,
+                                activeDraftStartedAtMillis = activeDraft?.startedAtMillis,
                                 onResumeActiveWorkout = { showActiveWorkout = true },
                                 onConnectHealthConnect = requestHealthConnectPermissions,
                                 onSyncHealthConnect = { trainingVm.refreshHealthConnect(showFeedback = true) },
@@ -1044,6 +1072,8 @@ private fun AuthenticatedScienceLiftApp(
                                 workouts = workouts,
                                 aiReviews = aiReviews,
                                 hasActiveDraft = activeDraft != null,
+                                activeDraftTitle = activeDraft?.title,
+                                activeDraftStartedAtMillis = activeDraft?.startedAtMillis,
                                 isSavingWorkout = isSavingWorkout,
                                 onResumeActiveWorkout = { showActiveWorkout = true },
                                 onSelectDay = { day -> selectedDetailDayKey = day.dayKey },
@@ -1314,6 +1344,70 @@ private fun AuthenticatedScienceLiftApp(
         }
     }
     } // end top-level Box
+}
+
+@Composable
+private fun ScienceLiftSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalScienceLiftColors.current
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier
+    ) { data ->
+        val msg = data.visuals.message
+        val isPositive = remember(msg) {
+            val lower = msg.lowercase()
+            lower.contains("saved") ||
+                lower.contains("updated") ||
+                lower.contains("added") ||
+                lower.contains("synced") ||
+                lower.contains("complete") ||
+                lower.contains("reordered") ||
+                lower.contains("swapped")
+        }
+        val accentColor = if (isPositive) ext.emerald else MaterialTheme.colorScheme.primary
+        Surface(
+            color = ext.surfaceElevated,
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(14.dp),
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPositive) Icons.Default.CheckCircle else Icons.Default.Info,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                data.visuals.actionLabel?.let { actionLabel ->
+                    TextButton(onClick = { data.performAction() }) {
+                        Text(
+                            text = actionLabel,
+                            color = accentColor,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

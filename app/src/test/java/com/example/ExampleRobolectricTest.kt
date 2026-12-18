@@ -78,6 +78,55 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `active workout draft does not expire overnight and only clears when replaced or cleared`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val twoDaysAgoMs = System.currentTimeMillis() - (48L * 60L * 60L * 1000L)
+    val olderDraft = ActiveWorkoutDraft(
+      programId = "prog_ulppl",
+      dayKey = "THU",
+      title = "Push",
+      focusSubtitle = "Shoulders, Chest & Triceps",
+      startedAtMillis = twoDaysAgoMs,
+      lastActivityAtMillis = twoDaysAgoMs + (55L * 60L * 1000L),
+      exercises = listOf(
+        LoggedExerciseDraft(
+          exerciseId = "ex_press",
+          name = "Flat Dumbbell Press",
+          primaryMuscle = "Chest",
+          thumbnailKey = "upper",
+          restSeconds = 120,
+          sets = listOf(
+            LoggedSet(1, 60.0, 10, EffortLevel.HARD.name, completed = true, hitPr = false)
+          )
+        )
+      )
+    )
+
+    ActiveWorkoutDraftStore.save(context, "user_overnight", olderDraft)
+
+    val restored = ActiveWorkoutDraftStore.restore(context, "user_overnight")
+    assertNotNull("Draft from 48 hours ago must not auto-expire", restored)
+    assertEquals("Push", restored!!.title)
+    assertEquals("THU", restored.dayKey)
+    // Active elapsed duration should exclude the 47-hour idle gap (~55 min = 3300s)
+    assertEquals(3300, restored.elapsedSeconds)
+
+    // Starting a new workout replaces the previous draft
+    val replacementDraft = ActiveWorkoutDraft(
+      programId = "prog_ulppl",
+      dayKey = "FRI",
+      title = "Pull",
+      focusSubtitle = "Back Width & Rear Delts"
+    )
+    ActiveWorkoutDraftStore.save(context, "user_overnight", replacementDraft)
+    val replaced = ActiveWorkoutDraftStore.restore(context, "user_overnight")
+    assertNotNull(replaced)
+    assertEquals("Pull", replaced!!.title)
+
+    ActiveWorkoutDraftStore.clear(context, "user_overnight")
+  }
+
+  @Test
   fun `rest notification session deduplicates and reminder titles update`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertTrue(NotificationHelper.claimRestNotificationOnce(context, "rest-session-1"))

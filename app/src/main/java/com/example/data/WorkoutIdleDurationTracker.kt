@@ -29,15 +29,16 @@ object WorkoutIdleDurationTracker {
     ): ActivityUpdate {
         val safeStart = startedAtMillis.coerceAtMost(nowMillis)
         val anchor = previousLastActivityMillis.coerceIn(safeStart, nowMillis)
-        val wallClockSec = ((nowMillis - safeStart) / 1000L).toInt().coerceAtLeast(0)
+        val wallClockSec = ((nowMillis - safeStart) / 1000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val gapMillis = (nowMillis - anchor).coerceAtLeast(0L)
         val addedIdleSec = if (gapMillis >= IDLE_GAP_THRESHOLD_MILLIS) {
-            (gapMillis / 1000L).toInt().coerceAtLeast(0)
+            (gapMillis / 1000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         } else {
             0
         }
-        val totalIdleSec = (previousAccumulatedIdleSeconds.coerceAtLeast(0) + addedIdleSec)
-            .coerceAtMost(wallClockSec)
+        val totalIdleSec = (previousAccumulatedIdleSeconds.coerceAtLeast(0).toLong() + addedIdleSec.toLong())
+            .coerceIn(0L, wallClockSec.toLong())
+            .toInt()
         val activeSec = (wallClockSec - totalIdleSec).coerceAtLeast(0)
         return ActivityUpdate(
             lastActivityAtMillis = nowMillis,
@@ -59,14 +60,73 @@ object WorkoutIdleDurationTracker {
     ): Int {
         val safeStart = startedAtMillis.coerceAtMost(nowMillis)
         val anchor = lastActivityAtMillis.coerceIn(safeStart, nowMillis)
-        val wallClockSec = ((nowMillis - safeStart) / 1000L).toInt().coerceAtLeast(0)
+        val wallClockSec = ((nowMillis - safeStart) / 1000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val trailingGapMillis = (nowMillis - anchor).coerceAtLeast(0L)
         val trailingIdleSec = if (trailingGapMillis >= IDLE_GAP_THRESHOLD_MILLIS) {
-            (trailingGapMillis / 1000L).toInt().coerceAtLeast(0)
+            (trailingGapMillis / 1000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         } else {
             0
         }
-        val effectiveIdleSec = accumulatedIdleSeconds.coerceAtLeast(0) + trailingIdleSec
-        return (wallClockSec - effectiveIdleSec).coerceAtLeast(0)
+        val effectiveIdleSec = accumulatedIdleSeconds.coerceAtLeast(0).toLong() + trailingIdleSec.toLong()
+        return (wallClockSec.toLong() - effectiveIdleSec).coerceAtLeast(0L).toInt()
+    }
+
+    /**
+     * Returns true when [startedAtMillis] falls on an earlier local calendar day than [nowMillis].
+     */
+    fun isStartedBeforeToday(
+        startedAtMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Boolean {
+        if (startedAtMillis <= 0L || startedAtMillis >= nowMillis) return false
+        val startOfToday = java.util.Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMillis
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return startedAtMillis < startOfToday
+    }
+
+    /**
+     * Resolves an explicit past `createdAt` timestamp when saving a workout draft:
+     * - Explicitly backdated workouts always use [scheduledDateMillis].
+     * - Live drafts started on a prior calendar day (e.g., forgotten overnight and saved the next day)
+     *   preserve [startedAtMillis] so the session lands on the day the athlete actually trained.
+     * - Same-day live workouts return `null` so Firestore records the server timestamp.
+     */
+    fun resolveSessionCreatedAtMillis(
+        startedAtMillis: Long,
+        scheduledDateMillis: Long?,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Long? {
+        if (scheduledDateMillis != null) {
+            return scheduledDateMillis.coerceAtMost(nowMillis - 2_000L)
+        }
+        if (isStartedBeforeToday(startedAtMillis, nowMillis, timeZone)) {
+            return startedAtMillis.coerceAtMost(nowMillis - 2_000L)
+        }
+        return null
+    }
+
+    /**
+     * Formats a concise prior-day label (e.g. "Thu, Dec 17") when a paused draft was started before
+     * today, or returns `null` for same-day active drafts.
+     */
+    fun formatPriorDayStartLabel(
+        startedAtMillis: Long?,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): String? {
+        if (startedAtMillis == null || !isStartedBeforeToday(startedAtMillis, nowMillis, timeZone)) {
+            return null
+        }
+        val formatter = java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.US).apply {
+            this.timeZone = timeZone
+        }
+        return formatter.format(java.util.Date(startedAtMillis))
     }
 }

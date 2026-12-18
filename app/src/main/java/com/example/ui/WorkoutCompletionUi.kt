@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.SentimentDissatisfied
 import androidx.compose.material.icons.filled.SentimentVerySatisfied
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.Button
@@ -89,6 +90,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.example.data.SessionMood
+import com.example.data.TemplateRoutineDiff
 import com.example.data.UnitSystem
 import com.example.data.WorkoutCompletionFormatter
 import com.example.data.WorkoutSession
@@ -98,14 +100,18 @@ import com.example.ui.theme.LocalScienceLiftColors
 @Composable
 fun PostWorkoutCheckInSheet(
     isSaving: Boolean,
-    onContinue: (mood: SessionMood?, selectedTags: Set<String>) -> Unit,
-    onSkip: () -> Unit,
+    routineDiff: TemplateRoutineDiff? = null,
+    routineDayTitle: String = "",
+    onContinue: (mood: SessionMood?, selectedTags: Set<String>, updateFutureTemplate: Boolean) -> Unit,
+    onSkip: (updateFutureTemplate: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalScienceLiftColors.current
     val view = LocalView.current
     var selectedMood by remember { mutableStateOf<SessionMood?>(null) }
     var selectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var updateFutureTemplate by remember(routineDiff) { mutableStateOf(false) }
+    val hasRoutineChanges = routineDiff?.hasChanges == true
 
     Dialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -290,6 +296,137 @@ fun PostWorkoutCheckInSheet(
                         }
                     }
 
+                    if (hasRoutineChanges && routineDiff != null) {
+                        Spacer(Modifier.height(18.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (updateFutureTemplate) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                } else {
+                                    ext.cardBorder
+                                }
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("checkin_routine_update_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Sync,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val planLabel = routineDayTitle.trim().ifBlank { "this" }
+                                        Text(
+                                            text = "Apply edits to future $planLabel workouts?",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = routineDiff.summaryText(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        color = if (!updateFutureTemplate) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (!updateFutureTemplate) MaterialTheme.colorScheme.primary else ext.cardBorder
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(enabled = !isSaving) {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                updateFutureTemplate = false
+                                            }
+                                            .testTag("checkin_routine_today_only")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = "Today only",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (!updateFutureTemplate) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (!updateFutureTemplate) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = if (updateFutureTemplate) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (updateFutureTemplate) MaterialTheme.colorScheme.primary else ext.cardBorder
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(enabled = !isSaving) {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                updateFutureTemplate = true
+                                            }
+                                            .testTag("checkin_routine_update_future")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = "Update future",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (updateFutureTemplate) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (updateFutureTemplate) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(22.dp))
 
                     Button(
@@ -300,7 +437,7 @@ fun PostWorkoutCheckInSheet(
                                 HapticFeedbackConstants.CONTEXT_CLICK
                             }
                             view.performHapticFeedback(confirmCode)
-                            onContinue(selectedMood, selectedTags)
+                            onContinue(selectedMood, selectedTags, updateFutureTemplate)
                         },
                         enabled = !isSaving,
                         shape = RoundedCornerShape(28.dp),
@@ -319,7 +456,11 @@ fun PostWorkoutCheckInSheet(
                             Text("Saving workout...", style = MaterialTheme.typography.titleMedium)
                         } else {
                             Text(
-                                text = "Continue",
+                                text = if (hasRoutineChanges && updateFutureTemplate) {
+                                    "Save & Update Plan"
+                                } else {
+                                    "Continue"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -331,7 +472,7 @@ fun PostWorkoutCheckInSheet(
                     TextButton(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onSkip()
+                            onSkip(updateFutureTemplate)
                         },
                         enabled = !isSaving,
                         modifier = Modifier

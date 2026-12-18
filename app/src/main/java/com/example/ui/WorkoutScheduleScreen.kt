@@ -119,6 +119,8 @@ fun WorkoutScheduleScreen(
     workouts: List<WorkoutSession>,
     aiReviews: List<AiProgressReview>,
     hasActiveDraft: Boolean,
+    activeDraftTitle: String? = null,
+    activeDraftStartedAtMillis: Long? = null,
     isSavingWorkout: Boolean = false,
     onResumeActiveWorkout: () -> Unit,
     onSelectDay: (DayTemplate) -> Unit,
@@ -309,17 +311,29 @@ fun WorkoutScheduleScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Default.PlayArrow, null, tint = ext.emerald)
                                 Column {
                                     Text(
-                                        "Workout In Progress",
+                                        text = "Workout In Progress${activeDraftTitle?.let { " • $it" }.orEmpty()}",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = ext.emerald
+                                        color = ext.emerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    val priorDayLabel = remember(activeDraftStartedAtMillis, resumeTick) {
+                                        com.example.data.WorkoutIdleDurationTracker.formatPriorDayStartLabel(
+                                            activeDraftStartedAtMillis
+                                        )
+                                    }
                                     Text(
-                                        "Tap to return to your live set logger",
+                                        text = if (priorDayLabel != null) {
+                                            "Started $priorDayLabel • Tap to resume & save"
+                                        } else {
+                                            "Tap to return to your live set logger"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

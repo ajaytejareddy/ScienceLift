@@ -54,6 +54,7 @@ data class LoggedExerciseDraft(
     val expanded: Boolean = false,
     val warmupExpanded: Boolean = false,
     val historicalBest1Rm: Double = 0.0,
+    val historicalBestWeightLbs: Double = 0.0,
     val previousWarmupSets: List<com.example.data.LoggedSet> = emptyList(),
     val warmupSets: List<com.example.data.LoggedSet> = emptyList(),
     val previousSets: List<com.example.data.LoggedSet> = emptyList(),
@@ -64,6 +65,12 @@ data class LoggedExerciseDraft(
     val setSuggestions: List<com.example.data.SetProgressionSuggestion> = emptyList()
 ) {
     val hitPr: Boolean get() = sets.any { it.hitPr }
+    val prType: com.example.data.ExercisePrType
+        get() = com.example.data.TrainingAnalyticsCalculator.resolveExercisePrType(
+            sets = sets,
+            historicalBest1Rm = historicalBest1Rm,
+            historicalBestWeightLbs = historicalBestWeightLbs
+        )
     val allDone: Boolean get() = sets.isNotEmpty() && sets.all { it.completed }
     val completedWarmupCount: Int get() = warmupSets.count { it.completed }
 }

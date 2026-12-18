@@ -182,7 +182,10 @@ fun ActiveWorkoutScreen(
     aiSwapError: String? = null,
     onRequestAiSwapAlternatives: ((ExerciseDefinition, Set<String>) -> Unit)? = null,
     onClearAiSwap: () -> Unit = {},
-    onSwapExercise: (Int, ExerciseDefinition, Boolean) -> Unit = { _, _, _ -> }
+    onSwapExercise: (Int, ExerciseDefinition, Boolean) -> Unit = { _, _, _ -> },
+    routineDiff: com.example.data.TemplateRoutineDiff? = null,
+    routineDayTitle: String = draft.title,
+    onFinishWithTemplateUpdate: ((String, Boolean) -> Unit)? = null
 ) {
     BackHandler(enabled = !isSaving) { onMinimize() }
 
@@ -695,15 +698,25 @@ fun ActiveWorkoutScreen(
     if (showCheckInSheet) {
         PostWorkoutCheckInSheet(
             isSaving = isSaving,
-            onContinue = { mood, tags ->
+            routineDiff = routineDiff,
+            routineDayTitle = routineDayTitle,
+            onContinue = { mood, tags, updateFuture ->
                 if (!isSaving) {
                     val note = WorkoutCompletionFormatter.formatCheckInNote(mood = mood, selectedTags = tags)
-                    onFinish(note)
+                    if (onFinishWithTemplateUpdate != null) {
+                        onFinishWithTemplateUpdate(note, updateFuture)
+                    } else {
+                        onFinish(note)
+                    }
                 }
             },
-            onSkip = {
+            onSkip = { updateFuture ->
                 if (!isSaving) {
-                    onFinish("")
+                    if (onFinishWithTemplateUpdate != null) {
+                        onFinishWithTemplateUpdate("", updateFuture)
+                    } else {
+                        onFinish("")
+                    }
                 }
             },
             onDismiss = { if (!isSaving) showCheckInSheet = false }
@@ -1189,6 +1202,7 @@ private fun ActiveExerciseAccordionCard(
                             )
                         }
                         if (exercise.hitPr) {
+                            val prBadgeText = exercise.prType.badgeLabel.ifBlank { "PR" }
                             Surface(
                                 color = ext.prGoldSurface,
                                 border = BorderStroke(1.dp, ext.prGoldBorder),
@@ -1200,7 +1214,7 @@ private fun ActiveExerciseAccordionCard(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(Icons.Default.EmojiEvents, null, tint = ext.prGold, modifier = Modifier.size(12.dp))
-                                    Text("PR", style = MaterialTheme.typography.labelSmall, color = ext.prGold)
+                                    Text(prBadgeText, style = MaterialTheme.typography.labelSmall, color = ext.prGold)
                                 }
                             }
                         }

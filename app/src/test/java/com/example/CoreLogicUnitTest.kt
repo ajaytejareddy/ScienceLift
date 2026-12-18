@@ -857,6 +857,77 @@ class CoreLogicUnitTest {
     }
 
     @Test
+    fun `exercise PR flags award heaviest weight PR alongside Est 1RM PR with accurate badge labels`() {
+        val priorBestSet = LoggedSet(1, weightLbs = 110.0, reps = 10, completed = true)
+        val priorBest1Rm = priorBestSet.estimatedOneRm() // 146.67 lbs
+        val priorBestWeight = priorBestSet.weightLbs     // 110.0 lbs
+
+        // 1. Heavier weight (115 x 8 -> e1RM 145.67 < 146.67) still earns a Heaviest Weight PR
+        val weightPrOnly = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            sets = listOf(LoggedSet(1, weightLbs = 115.0, reps = 8, completed = true)),
+            historicalBest1Rm = priorBest1Rm,
+            historicalBestWeightLbs = priorBestWeight
+        )
+        assertEquals(listOf(true), weightPrOnly.map { it.hitPr })
+        assertEquals(
+            com.example.data.ExercisePrType.WEIGHT,
+            TrainingAnalyticsCalculator.resolveExercisePrType(weightPrOnly, priorBest1Rm, priorBestWeight)
+        )
+        assertEquals("WEIGHT PR", com.example.data.ExercisePrType.WEIGHT.badgeLabel)
+
+        // 2. Same weight with more reps (110 x 12 -> e1RM 154.0 > 146.67) earns 1RM PR
+        val oneRmOnly = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            sets = listOf(LoggedSet(1, weightLbs = 110.0, reps = 12, completed = true)),
+            historicalBest1Rm = priorBest1Rm,
+            historicalBestWeightLbs = priorBestWeight
+        )
+        assertEquals(listOf(true), oneRmOnly.map { it.hitPr })
+        assertEquals(
+            com.example.data.ExercisePrType.ONE_RM,
+            TrainingAnalyticsCalculator.resolveExercisePrType(oneRmOnly, priorBest1Rm, priorBestWeight)
+        )
+        assertEquals("1RM PR", com.example.data.ExercisePrType.ONE_RM.badgeLabel)
+
+        // 3. Heavier weight AND higher Est 1RM (115 x 10 -> e1RM 153.33) earns combined PR on single set
+        val set1LowerReps = LoggedSet(1, weightLbs = 115.0, reps = 6, completed = true)
+        val set2HigherReps = LoggedSet(2, weightLbs = 115.0, reps = 10, completed = true)
+        val combined = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            sets = listOf(set1LowerReps, set2HigherReps),
+            historicalBest1Rm = priorBest1Rm,
+            historicalBestWeightLbs = priorBestWeight
+        )
+        assertEquals(
+            "Set 2 (115x10) supersedes Set 1 (115x6) as both heaviest weight and highest Est. 1RM",
+            listOf(false, true),
+            combined.map { it.hitPr }
+        )
+        assertEquals(
+            com.example.data.ExercisePrType.BOTH,
+            TrainingAnalyticsCalculator.resolveExercisePrType(combined, priorBest1Rm, priorBestWeight)
+        )
+        assertEquals("PR", com.example.data.ExercisePrType.BOTH.badgeLabel)
+
+        // 4. Zero-rep set never triggers Weight PR; baseline session with no history never triggers PR
+        val zeroRep = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            sets = listOf(LoggedSet(1, weightLbs = 150.0, reps = 0, completed = true)),
+            historicalBest1Rm = priorBest1Rm,
+            historicalBestWeightLbs = priorBestWeight
+        )
+        assertEquals(listOf(false), zeroRep.map { it.hitPr })
+        assertEquals(
+            com.example.data.ExercisePrType.NONE,
+            TrainingAnalyticsCalculator.resolveExercisePrType(zeroRep, priorBest1Rm, priorBestWeight)
+        )
+
+        val baseline = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
+            sets = listOf(LoggedSet(1, weightLbs = 115.0, reps = 8, completed = true)),
+            historicalBest1Rm = 0.0,
+            historicalBestWeightLbs = 0.0
+        )
+        assertEquals(listOf(false), baseline.map { it.hitPr })
+    }
+
+    @Test
     fun `workout completion formatter builds scaled volume equivalents, reflection notes, headlines, and share text`() {
         // Check-in note formatting and round-trip parsing
         val formattedNote = WorkoutCompletionFormatter.formatCheckInNote(
@@ -1430,6 +1501,139 @@ class CoreLogicUnitTest {
             listOf("ex_b" to "B", "ex_a" to "A")
         )
         assertEquals(listOf("ex_b#0", "ex_a#0"), keysSwapped)
+    }
+
+    @Test
+    fun `overnight draft createdAt resolution preserves original workout date while same-day drafts use live timestamp`() {
+        val tz = java.util.TimeZone.getTimeZone("UTC")
+        val thuEvening = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 17, 18, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val thuLater = thuEvening + (65L * 60L * 1000L)
+        val friNoon = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 18, 12, 6, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        // Same-day finish: returns null so server timestamp is used, and no prior-day banner label
+        assertNull(
+            com.example.data.WorkoutIdleDurationTracker.resolveSessionCreatedAtMillis(
+                startedAtMillis = thuEvening,
+                scheduledDateMillis = null,
+                nowMillis = thuLater,
+                timeZone = tz
+            )
+        )
+        assertNull(
+            com.example.data.WorkoutIdleDurationTracker.formatPriorDayStartLabel(
+                startedAtMillis = thuEvening,
+                nowMillis = thuLater,
+                timeZone = tz
+            )
+        )
+
+        // Next-day finish after forgetting to save: preserves Thu Dec 17 start date & shows prior-day label
+        assertEquals(
+            thuEvening,
+            com.example.data.WorkoutIdleDurationTracker.resolveSessionCreatedAtMillis(
+                startedAtMillis = thuEvening,
+                scheduledDateMillis = null,
+                nowMillis = friNoon,
+                timeZone = tz
+            )
+        )
+        assertEquals(
+            "Thu, Dec 17",
+            com.example.data.WorkoutIdleDurationTracker.formatPriorDayStartLabel(
+                startedAtMillis = thuEvening,
+                nowMillis = friNoon,
+                timeZone = tz
+            )
+        )
+
+        // Explicitly backdated session still honors scheduledDateMillis
+        val backdatedTarget = thuEvening - (24L * 60L * 60L * 1000L)
+        assertEquals(
+            backdatedTarget,
+            com.example.data.WorkoutIdleDurationTracker.resolveSessionCreatedAtMillis(
+                startedAtMillis = friNoon - 60_000L,
+                scheduledDateMillis = backdatedTarget,
+                nowMillis = friNoon,
+                timeZone = tz
+            )
+        )
+    }
+
+    @Test
+    fun `workout template diff helper detects set count edits, swaps, additions, and order changes`() {
+        val template = DayTemplate(
+            dayKey = "THU",
+            title = "Push",
+            exercises = listOf(
+                ExercisePrescription("ex_face_pull", "Standing Face Pulls", "Shoulders", targetSets = 2, minReps = 10, maxReps = 15, restSeconds = 90),
+                ExercisePrescription("ex_ohp", "Seated Dumbbell Shoulder Press", "Shoulders", targetSets = 2, minReps = 8, maxReps = 12, restSeconds = 120),
+                ExercisePrescription("ex_bench", "Flat Dumbbell Press", "Chest", targetSets = 3, minReps = 8, maxReps = 12, restSeconds = 120)
+            )
+        )
+
+        fun draftEx(id: String, name: String, muscle: String, setCount: Int) =
+            com.example.viewmodel.LoggedExerciseDraft(
+                exerciseId = id,
+                name = name,
+                primaryMuscle = muscle,
+                thumbnailKey = "upper",
+                restSeconds = 90,
+                sets = (1..setCount).map { LoggedSet(it, 20.0, 10, completed = true) }
+            )
+
+        // 1. Unchanged structure -> hasChanges == false
+        val unchanged = com.example.data.WorkoutTemplateDiffHelper.analyzeChanges(
+            templateDay = template,
+            draftExercises = listOf(
+                draftEx("ex_face_pull", "Standing Face Pulls", "Shoulders", 2),
+                draftEx("ex_ohp", "Seated Dumbbell Shoulder Press", "Shoulders", 2),
+                draftEx("ex_bench", "Flat Dumbbell Press", "Chest", 3)
+            )
+        )
+        assertFalse(unchanged.hasChanges)
+
+        // 2. Added a 3rd set to Standing Face Pulls + reordered bench before shoulder press
+        val edited = com.example.data.WorkoutTemplateDiffHelper.analyzeChanges(
+            templateDay = template,
+            draftExercises = listOf(
+                draftEx("ex_face_pull", "Standing Face Pulls", "Shoulders", 3),
+                draftEx("ex_bench", "Flat Dumbbell Press", "Chest", 3),
+                draftEx("ex_ohp", "Seated Dumbbell Shoulder Press", "Shoulders", 2)
+            )
+        )
+        assertTrue(edited.hasChanges)
+        assertTrue(edited.reordered)
+        assertEquals(1, edited.setCountChangedCount)
+        assertEquals(0, edited.addedCount)
+        assertEquals(0, edited.swappedCount)
+        assertEquals(listOf("ex_face_pull", "ex_bench", "ex_ohp"), edited.updatedExercises.map { it.exerciseId })
+        assertEquals(3, edited.updatedExercises.first().targetSets)
+        assertEquals(15, edited.updatedExercises.first().maxReps) // Preserves template rep range
+
+        // 3. Swapped 1 exercise + added 1 extra exercise
+        val swappedAndAdded = com.example.data.WorkoutTemplateDiffHelper.analyzeChanges(
+            templateDay = template,
+            draftExercises = listOf(
+                draftEx("ex_face_pull", "Standing Face Pulls", "Shoulders", 2),
+                draftEx("ex_arnold", "Arnold Press", "Shoulders", 3),
+                draftEx("ex_bench", "Flat Dumbbell Press", "Chest", 3),
+                draftEx("ex_tricep_pushdown", "Tricep Rope Pushdown", "Triceps", 3)
+            )
+        )
+        assertTrue(swappedAndAdded.hasChanges)
+        assertEquals(1, swappedAndAdded.swappedCount)
+        assertEquals(1, swappedAndAdded.addedCount)
+        assertEquals(0, swappedAndAdded.removedCount)
+        assertFalse(swappedAndAdded.reordered)
+        assertEquals(4, swappedAndAdded.updatedExercises.size)
+        assertTrue(swappedAndAdded.summaryText().contains("1 exercise swapped"))
+        assertTrue(swappedAndAdded.summaryText().contains("1 exercise added"))
     }
 }
 

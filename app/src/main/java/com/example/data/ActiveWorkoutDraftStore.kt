@@ -17,7 +17,6 @@ object ActiveWorkoutDraftStore {
     private const val TAG = "ActiveDraftStore"
     private const val PREFS_NAME = "sciencelift_active_draft_prefs"
     private const val KEY_PREFIX = "draft_json_"
-    private const val MAX_DRAFT_AGE_MS = 12L * 60L * 60L * 1000L
 
     fun save(context: Context, uid: String, draft: ActiveWorkoutDraft) {
         if (uid.isBlank()) return
@@ -44,14 +43,8 @@ object ActiveWorkoutDraftStore {
             return null
         }
         return try {
-            val draft = deserializeDraft(JSONObject(decrypted))
-            val ageMs = System.currentTimeMillis() - draft.startedAtMillis
-            if (ageMs < 0L || ageMs > MAX_DRAFT_AGE_MS) {
-                clear(context, uid)
-                null
-            } else {
-                draft
-            }
+            // Drafts persist until the user saves, discards, or starts a new workout.
+            deserializeDraft(JSONObject(decrypted))
         } catch (e: Exception) {
             Log.w(TAG, "Failed to restore active workout draft; clearing corrupt cache", e)
             clear(context, uid)
@@ -86,6 +79,7 @@ object ActiveWorkoutDraftStore {
                     put("expanded", ex.expanded)
                     put("warmupExpanded", ex.warmupExpanded)
                     put("historicalBest1Rm", ex.historicalBest1Rm)
+                    put("historicalBestWeightLbs", ex.historicalBestWeightLbs)
                     put("previousWarmupSets", serializeSets(ex.previousWarmupSets))
                     put("warmupSets", serializeSets(ex.warmupSets))
                     put("previousSets", serializeSets(ex.previousSets))
@@ -195,6 +189,7 @@ object ActiveWorkoutDraftStore {
                     expanded = eObj.optBoolean("expanded", i == 0),
                     warmupExpanded = eObj.optBoolean("warmupExpanded", false),
                     historicalBest1Rm = eObj.optDouble("historicalBest1Rm", 0.0),
+                    historicalBestWeightLbs = eObj.optDouble("historicalBestWeightLbs", 0.0),
                     previousWarmupSets = deserializeSets(eObj.optJSONArray("previousWarmupSets")),
                     warmupSets = deserializeSets(eObj.optJSONArray("warmupSets")),
                     previousSets = deserializeSets(eObj.optJSONArray("previousSets")),

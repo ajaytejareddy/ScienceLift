@@ -1237,12 +1237,14 @@ class TrainingViewModel(
                 .flatMap { it.exercises }
                 .firstOrNull { it.exerciseId == rx.exerciseId || it.name.equals(rx.name, ignoreCase = true) }
 
-            val best1Rm = pastWorkouts
+            val matchingHistoricalSets = pastWorkouts
                 .flatMap { it.exercises }
                 .filter { it.exerciseId == rx.exerciseId || it.name.equals(rx.name, ignoreCase = true) }
                 .flatMap { it.sets }
-                .filter { it.completed }
-                .maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+                .filter { it.completed && it.reps > 0 && it.weightLbs > 0.0 }
+
+            val best1Rm = matchingHistoricalSets.maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+            val bestWeightLbs = matchingHistoricalSets.maxOfOrNull { it.weightLbs } ?: 0.0
 
             val prevWarmups = previousSessionEx?.warmupSets ?: emptyList()
             val initialWarmups = prevWarmups.mapIndexed { wIdx, _ ->
@@ -1298,6 +1300,7 @@ class TrainingViewModel(
                 expanded = idx == 0,
                 warmupExpanded = prevWarmups.isNotEmpty(),
                 historicalBest1Rm = best1Rm,
+                historicalBestWeightLbs = bestWeightLbs,
                 previousWarmupSets = prevWarmups,
                 warmupSets = initialWarmups,
                 previousSets = prevSets,
@@ -1364,7 +1367,8 @@ class TrainingViewModel(
                         ex.copy(
                             sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
                                 sets = updatedSets,
-                                historicalBest1Rm = ex.historicalBest1Rm
+                                historicalBest1Rm = ex.historicalBest1Rm,
+                                historicalBestWeightLbs = ex.historicalBestWeightLbs
                             )
                         )
                     }
@@ -1559,7 +1563,8 @@ class TrainingViewModel(
                         ex.copy(
                             sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
                                 sets = updatedSets,
-                                historicalBest1Rm = ex.historicalBest1Rm
+                                historicalBest1Rm = ex.historicalBest1Rm,
+                                historicalBestWeightLbs = ex.historicalBestWeightLbs
                             )
                         )
                     }
@@ -1597,7 +1602,8 @@ class TrainingViewModel(
                         item.copy(
                             sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
                                 sets = updatedSets,
-                                historicalBest1Rm = item.historicalBest1Rm
+                                historicalBest1Rm = item.historicalBest1Rm,
+                                historicalBestWeightLbs = item.historicalBestWeightLbs
                             )
                         )
                     }
@@ -1623,7 +1629,8 @@ class TrainingViewModel(
                         item.copy(
                             sets = TrainingAnalyticsCalculator.recalculateExercisePrFlags(
                                 sets = updatedSets,
-                                historicalBest1Rm = item.historicalBest1Rm
+                                historicalBest1Rm = item.historicalBest1Rm,
+                                historicalBestWeightLbs = item.historicalBestWeightLbs
                             )
                         )
                     }
@@ -1835,12 +1842,13 @@ class TrainingViewModel(
         val previousSessionEx = pastWorkouts
             .flatMap { it.exercises }
             .firstOrNull { it.exerciseId == def.id || it.name.equals(def.name, ignoreCase = true) }
-        val best1Rm = pastWorkouts
+        val matchingHistoricalSets = pastWorkouts
             .flatMap { it.exercises }
             .filter { it.exerciseId == def.id || it.name.equals(def.name, ignoreCase = true) }
             .flatMap { it.sets }
-            .filter { it.completed }
-            .maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+            .filter { it.completed && it.reps > 0 && it.weightLbs > 0.0 }
+        val best1Rm = matchingHistoricalSets.maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+        val bestWeightLbs = matchingHistoricalSets.maxOfOrNull { it.weightLbs } ?: 0.0
 
         val unitSystem = currentUnitSystem()
         updateActiveDraft(markActivity = true) { draft ->
@@ -1875,6 +1883,7 @@ class TrainingViewModel(
                 notes = previousSessionEx?.notes.orEmpty().ifBlank { def.notes },
                 expanded = true,
                 historicalBest1Rm = best1Rm,
+                historicalBestWeightLbs = bestWeightLbs,
                 previousWarmupSets = previousSessionEx?.warmupSets ?: emptyList(),
                 previousSets = prevSets,
                 sets = (1..3).map {
@@ -1987,12 +1996,13 @@ class TrainingViewModel(
             .firstOrNull {
                 ExerciseCatalogData.canonicalKey(it.exerciseId, it.name) == replacementKey
             }
-        val best1Rm = pastWorkouts
+        val matchingHistoricalSets = pastWorkouts
             .flatMap { it.exercises }
             .filter { ExerciseCatalogData.canonicalKey(it.exerciseId, it.name) == replacementKey }
             .flatMap { it.sets }
-            .filter { it.completed }
-            .maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+            .filter { it.completed && it.reps > 0 && it.weightLbs > 0.0 }
+        val best1Rm = matchingHistoricalSets.maxOfOrNull { it.estimatedOneRm() } ?: 0.0
+        val bestWeightLbs = matchingHistoricalSets.maxOfOrNull { it.weightLbs } ?: 0.0
 
         val spec = ExerciseCatalogData.findByIdOrName(replacement.id, replacement.name)
         val targetSetsCount = oldEx.sets.size.coerceAtLeast(1)
@@ -2033,6 +2043,7 @@ class TrainingViewModel(
             expanded = true,
             warmupExpanded = prevWarmups.isNotEmpty(),
             historicalBest1Rm = best1Rm,
+            historicalBestWeightLbs = bestWeightLbs,
             previousWarmupSets = prevWarmups,
             warmupSets = prevWarmups.mapIndexed { wIdx, _ ->
                 LoggedSet(setNumber = wIdx + 1, weightLbs = 0.0, reps = 0, effortLevel = EffortLevel.EASY.name)
@@ -2339,7 +2350,11 @@ class TrainingViewModel(
         persistDraftSnapshot(null)
     }
 
-    fun finishActiveWorkout(sessionNotes: String = "", onSaved: () -> Unit = {}) {
+    fun finishActiveWorkout(
+        sessionNotes: String = "",
+        updateFutureTemplate: Boolean = false,
+        onSaved: () -> Unit = {}
+    ) {
         if (_isSavingWorkout.value) return
         val draft = _activeDraft.value ?: return
         val loggedExercises = draft.exercises.map { ex ->
@@ -2368,7 +2383,11 @@ class TrainingViewModel(
 
         val nowMillis = System.currentTimeMillis()
         val resolvedWeekKey = draft.targetWeekKey.ifBlank { currentWeekKey() }
-        val backdatedMillis = draft.scheduledDateMillis?.coerceAtMost(nowMillis - 2_000L)
+        val backdatedMillis = com.example.data.WorkoutIdleDurationTracker.resolveSessionCreatedAtMillis(
+            startedAtMillis = draft.startedAtMillis,
+            scheduledDateMillis = draft.scheduledDateMillis,
+            nowMillis = nowMillis
+        )
         val createdAtTs = backdatedMillis?.let { Timestamp(Date(it)) } ?: Timestamp.now()
 
         val activeDurationSec = if (draft.isBackdated) {
@@ -2380,6 +2399,36 @@ class TrainingViewModel(
                 accumulatedIdleSeconds = draft.accumulatedIdleSeconds,
                 nowMillis = nowMillis
             ).coerceAtLeast(60)
+        }
+
+        // Resolve optional future-template update before clearing the active draft
+        val pendingTemplateProgramUpdate: Pair<WorkoutProgram, String>? = if (updateFutureTemplate) {
+            val allPrograms = (programsState.value as? UiState.Success)?.data.orEmpty()
+            val targetProgram = allPrograms.firstOrNull { it.id == draft.programId } ?: activeProgram.value
+            val matchedDay = targetProgram?.days?.firstOrNull {
+                !it.restDay && it.dayKey.equals(draft.dayKey, ignoreCase = true)
+            } ?: targetProgram?.days?.firstOrNull {
+                !it.restDay && it.title.equals(draft.title, ignoreCase = true)
+            }
+            if (targetProgram != null && matchedDay != null) {
+                val diff = com.example.data.WorkoutTemplateDiffHelper.analyzeChanges(
+                    templateDay = matchedDay,
+                    draftExercises = draft.exercises
+                )
+                if (diff.hasChanges && diff.updatedExercises.isNotEmpty()) {
+                    val refreshedDay = recalculateMuscles(matchedDay.copy(exercises = diff.updatedExercises))
+                    val updatedDays = targetProgram.days.map { d ->
+                        if (d.dayKey == matchedDay.dayKey) refreshedDay else d
+                    }
+                    targetProgram.copy(days = updatedDays) to matchedDay.title
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } else {
+            null
         }
 
         val session = WorkoutSession(
@@ -2408,6 +2457,16 @@ class TrainingViewModel(
             _demoWorkouts.update { list ->
                 (listOf(savedSession) + list).sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
             }
+            if (pendingTemplateProgramUpdate != null) {
+                val (updatedProg, _) = pendingTemplateProgramUpdate
+                _demoPrograms.update { list ->
+                    list.map { if (it.id == updatedProg.id) updatedProg else it }
+                }
+                NotificationHelper.updateReminderDayTitles(
+                    getApplication(),
+                    updatedProg.days.associate { it.dayKey to it.title }
+                )
+            }
             elapsedJob?.cancel()
             restTimerJob?.cancel()
             activeRestSessionId = ""
@@ -2421,10 +2480,11 @@ class TrainingViewModel(
             viewModelScope.launch {
                 try {
                     val synced = tryWriteWorkoutToHealthConnect(savedSession, draft.startedAtMillis)
-                    _statusMessage.value = if (synced) {
-                        "Workout saved locally & synced to Health Connect!"
-                    } else {
-                        "Workout saved locally (Demo Mode)!"
+                    _statusMessage.value = when {
+                        pendingTemplateProgramUpdate != null ->
+                            "Workout saved & ${pendingTemplateProgramUpdate.second} updated for future sessions!"
+                        synced -> "Workout saved locally & synced to Health Connect!"
+                        else -> "Workout saved locally (Demo Mode)!"
                     }
                 } finally {
                     _isSavingWorkout.value = false
@@ -2449,6 +2509,18 @@ class TrainingViewModel(
                     createdAtMillis = backdatedMillis
                 )
                 if (res.isSuccess) {
+                    var templateUpdatedTitle: String? = null
+                    if (pendingTemplateProgramUpdate != null) {
+                        val (updatedProg, dayTitle) = pendingTemplateProgramUpdate
+                        val progRes = repo.saveProgram(updatedProg, isNew = false)
+                        if (progRes.isSuccess) {
+                            templateUpdatedTitle = dayTitle
+                            NotificationHelper.updateReminderDayTitles(
+                                getApplication(),
+                                updatedProg.days.associate { it.dayKey to it.title }
+                            )
+                        }
+                    }
                     val saved = session.copy(id = res.getOrThrow(), createdAt = createdAtTs)
                     elapsedJob?.cancel()
                     restTimerJob?.cancel()
@@ -2461,10 +2533,13 @@ class TrainingViewModel(
                     _completedSummary.value = saved
                     onSaved()
                     val synced = tryWriteWorkoutToHealthConnect(saved, startedAtMillis)
-                    _statusMessage.value = if (synced) {
-                        "Workout saved & synced to Health Connect!"
-                    } else {
-                        "Workout saved to cloud!"
+                    _statusMessage.value = when {
+                        templateUpdatedTitle != null && synced ->
+                            "Workout saved, synced & $templateUpdatedTitle plan updated!"
+                        templateUpdatedTitle != null ->
+                            "Workout saved & $templateUpdatedTitle updated for future sessions!"
+                        synced -> "Workout saved & synced to Health Connect!"
+                        else -> "Workout saved to cloud!"
                     }
                 } else {
                     _statusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to save workout"
