@@ -381,9 +381,13 @@ object ProgressiveOverloadEngine {
         minReps: Int,
         maxReps: Int,
         equipment: String,
-        unitSystem: UnitSystem
+        unitSystem: UnitSystem,
+        recoveryZone: RecoveryZone = RecoveryZone.UNAVAILABLE,
+        primaryMuscle: String = ""
     ): ExerciseOverloadPlan {
         val count = targetSetsCount.coerceAtLeast(1)
+        val safeMin = minReps.coerceAtLeast(1)
+        val safeMax = maxReps.coerceAtLeast(safeMin)
         val isBodyweightOnly = equipment.equals("Bodyweight", ignoreCase = true) &&
             previousSets.none { it.weightLbs > 0.0 }
 
@@ -393,46 +397,93 @@ object ProgressiveOverloadEngine {
             if (prev == null || (prev.weightLbs <= 0.0 && prev.reps <= 0)) {
                 SetProgressionSuggestion(setNumber = setNum, source = ProgressionSource.AI_BOOST)
             } else {
+                val effort = EffortLevel.safeValueOf(prev.effortLevel)
                 val rawDeltaLbs = if (isBodyweightOnly) 0.0 else unitSystem.toLbs(directive.weightDeltaDisplay)
                 val maxIncreaseLbs = maxOf(prev.weightLbs * 0.15, if (unitSystem == UnitSystem.KG) 5.0 * KG_TO_LBS else 10.0)
                 val maxDecreaseLbs = maxOf(prev.weightLbs * 0.20, if (unitSystem == UnitSystem.KG) 5.0 * KG_TO_LBS else 10.0)
                 val clampedDeltaLbs = rawDeltaLbs.coerceIn(-maxDecreaseLbs, maxIncreaseLbs)
-                val targetWeightLbs = if (isBodyweightOnly) {
+
+                var targetWeightLbs = if (isBodyweightOnly) {
                     0.0
                 } else {
                     roundToDisplayStep((prev.weightLbs + clampedDeltaLbs).coerceAtLeast(0.0), unitSystem)
                 }
 
-                val clampedRepsDelta = directive.repsDelta.coerceIn(-4, 3)
-                val targetReps = (prev.reps + clampedRepsDelta).coerceIn(
-                    (minReps - 2).coerceAtLeast(1),
-                    maxReps + 4
-                )
+                // Never push heavier weight on RED recovery
+                if (!isBodyweightOnly && recoveryZone == RecoveryZone.RED && targetWeightLbs > prev.weightLbs + 0.5) {
+                    targetWeightLbs = prev.weightLbs
+                }
+
+                val isWeightHold = isBodyweightOnly || abs(targetWeightLbs - prev.weightLbs) <= 0.5
+                var clampedRepsDelta = directive.repsDelta.coerceIn(-4, 3)
+
+                // Failure set guardrails: never push +2/+3 reps after failure, and hold on RED recovery
+                if (effort == EffortLevel.FAILURE && clampedRepsDelta > 0) {
+                    clampedRepsDelta = if (recoveryZone == RecoveryZone.RED) 0 else minOf(clampedRepsDelta, 1)
+                }
+
+                var setReasonOverride: String? = null
+                val targetReps: Int = when {
+                    // Weighted set already at/above rep ceiling while AI asked to hold weight & add reps
+                    !isBodyweightOnly && isWeightHold && clampedRepsDelta > 0 && prev.reps >= safeMax -> {
+                        if (effort == EffortLevel.FAILURE || recoveryZone == RecoveryZone.RED) {
+                            setReasonOverride = "Already hit the $safeMax-rep ceiling at Max Effort — hold ${unitSystem.formatWeight(prev.weightLbs)} ${unitSystem.suffix.lowercase(java.util.Locale.US)} × ${prev.reps} cleanly instead of overshooting your rep range."
+                            prev.reps
+                        } else {
+                            val incLbs = weightIncrementLbs(
+                                equipment = equipment,
+                                primaryMuscle = primaryMuscle,
+                                currentWeightLbs = prev.weightLbs,
+                                recoveryZone = recoveryZone,
+                                unitSystem = unitSystem
+                            )
+                            targetWeightLbs = roundToDisplayStep(prev.weightLbs + incLbs, unitSystem)
+                            val deltaStr = formatWeightDelta(targetWeightLbs - prev.weightLbs, unitSystem)
+                            setReasonOverride = "Hit the $safeMax-rep ceiling cleanly last session — step up $deltaStr and aim for $safeMin+ crisp reps."
+                            safeMin
+                        }
+                    }
+                    // Weighted set below ceiling pushing reps: keep target inside [safeMin..safeMax]
+                    !isBodyweightOnly && isWeightHold && clampedRepsDelta > 0 -> {
+                        (prev.reps + clampedRepsDelta).coerceAtMost(safeMax)
+                    }
+                    // Bodyweight set can progress beyond maxReps
+                    isBodyweightOnly -> {
+                        (prev.reps + clampedRepsDelta).coerceIn((safeMin - 2).coerceAtLeast(1), safeMax + 4)
+                    }
+                    // Weight increase/decrease or rep hold/reset
+                    else -> {
+                        val upperBound = if (prev.reps > safeMax) prev.reps else safeMax
+                        (prev.reps + clampedRepsDelta).coerceIn((safeMin - 2).coerceAtLeast(1), upperBound)
+                    }
+                }
 
                 val effectiveWeightDir = when {
                     isBodyweightOnly -> ProgressionDirection.NONE
                     targetWeightLbs > prev.weightLbs + 0.5 -> {
-                        if (directive.weightDirection == ProgressionDirection.INCREASE_MILD) {
-                            ProgressionDirection.INCREASE_MILD
-                        } else {
-                            ProgressionDirection.INCREASE_STRONG
-                        }
+                        val strongAllowed = recoveryZone != RecoveryZone.YELLOW &&
+                            effort != EffortLevel.HARD &&
+                            effort != EffortLevel.FAILURE &&
+                            directive.weightDirection == ProgressionDirection.INCREASE_STRONG
+                        if (strongAllowed) ProgressionDirection.INCREASE_STRONG else ProgressionDirection.INCREASE_MILD
                     }
                     targetWeightLbs < prev.weightLbs - 0.5 -> ProgressionDirection.DECREASE
-                    directive.weightDirection == ProgressionDirection.HOLD -> ProgressionDirection.HOLD
+                    directive.weightDirection == ProgressionDirection.HOLD || isWeightHold -> ProgressionDirection.HOLD
                     else -> ProgressionDirection.NONE
                 }
 
+                val repGain = targetReps - prev.reps
                 val effectiveRepsDir = when {
-                    targetReps > prev.reps -> {
-                        if (directive.repsDirection == ProgressionDirection.INCREASE_STRONG || (targetReps - prev.reps) >= 2) {
-                            ProgressionDirection.INCREASE_STRONG
-                        } else {
-                            ProgressionDirection.INCREASE_MILD
-                        }
+                    repGain > 0 -> {
+                        val strongAllowed = effort != EffortLevel.FAILURE &&
+                            effort != EffortLevel.HARD &&
+                            (repGain >= 2 || effort == EffortLevel.EASY || (effort == EffortLevel.MODERATE && recoveryZone == RecoveryZone.GREEN))
+                        if (strongAllowed) ProgressionDirection.INCREASE_STRONG else ProgressionDirection.INCREASE_MILD
                     }
-                    targetReps < prev.reps -> ProgressionDirection.DECREASE
-                    directive.repsDirection == ProgressionDirection.HOLD -> ProgressionDirection.HOLD
+                    repGain < 0 -> ProgressionDirection.DECREASE
+                    effectiveWeightDir == ProgressionDirection.HOLD ||
+                        directive.repsDirection == ProgressionDirection.HOLD ||
+                        setReasonOverride != null -> ProgressionDirection.HOLD
                     else -> ProgressionDirection.NONE
                 }
 
@@ -442,10 +493,9 @@ object ProgressiveOverloadEngine {
                     effectiveWeightDir == ProgressionDirection.DECREASE ->
                         formatWeightDelta(targetWeightLbs - prev.weightLbs, unitSystem)
                     effectiveRepsDir == ProgressionDirection.INCREASE_STRONG || effectiveRepsDir == ProgressionDirection.INCREASE_MILD -> {
-                        val diff = targetReps - prev.reps
-                        "+$diff ${if (diff == 1) "rep" else "reps"}"
+                        "+$repGain ${if (repGain == 1) "rep" else "reps"}"
                     }
-                    effectiveRepsDir == ProgressionDirection.DECREASE -> "${targetReps - prev.reps} reps"
+                    effectiveRepsDir == ProgressionDirection.DECREASE -> "$repGain reps"
                     else -> "Hold"
                 }
 
@@ -456,15 +506,23 @@ object ProgressiveOverloadEngine {
                     suggestedWeightLbs = targetWeightLbs,
                     suggestedReps = targetReps,
                     deltaLabel = deltaLabel,
-                    reason = directive.rationale.ifBlank { directive.summaryHint },
+                    reason = setReasonOverride ?: directive.rationale.ifBlank { directive.summaryHint },
                     source = ProgressionSource.AI_BOOST
                 )
             }
         }
 
-        val cleanHint = directive.summaryHint.trim().take(48).ifBlank {
-            suggestions.firstOrNull { it.hasGuidance }?.deltaLabel ?: "AI Tuned"
-        }
+        val lead = suggestions.firstOrNull { it.hasGuidance } ?: suggestions.first()
+        val leadPrev = previousSets.getOrNull(lead.setNumber - 1)
+            ?: previousSets.lastOrNull { it.weightLbs > 0.0 || it.reps > 0 }
+        val cleanHint = normalizeAiSummaryHint(
+            rawHint = directive.summaryHint,
+            lead = lead,
+            leadPreviousWeightLbs = leadPrev?.weightLbs ?: 0.0,
+            minReps = safeMin,
+            maxReps = safeMax,
+            unitSystem = unitSystem
+        )
 
         return ExerciseOverloadPlan(
             summaryHint = cleanHint,
@@ -472,6 +530,56 @@ object ProgressiveOverloadEngine {
             source = ProgressionSource.AI_BOOST,
             setSuggestions = suggestions
         )
+    }
+
+    private val BARE_WEIGHT_PREFIX_REGEX = Regex("^(\\d+(?:\\.\\d+)?)\\s*(lbs?|kg)\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Normalizes Gemini's compact pill text so weight-change pills always display an explicit `+`
+     * or `-` sign (e.g. `"5 lbs → 7-8+ reps"` -> `"+5 lbs → 7-8+ reps"`) and stay consistent
+     * with clamped recovery guardrails.
+     */
+    internal fun normalizeAiSummaryHint(
+        rawHint: String,
+        lead: SetProgressionSuggestion,
+        leadPreviousWeightLbs: Double,
+        minReps: Int,
+        maxReps: Int,
+        unitSystem: UnitSystem
+    ): String {
+        val trimmed = rawHint.trim().replace("->", "→").take(48)
+        if (trimmed.isBlank()) {
+            return buildExerciseSummaryHint(lead, minReps, maxReps, unitSystem)
+        }
+        val leadIncreasesWeight = lead.weightDirection == ProgressionDirection.INCREASE_STRONG ||
+            lead.weightDirection == ProgressionDirection.INCREASE_MILD
+        val leadDecreasesWeight = lead.weightDirection == ProgressionDirection.DECREASE
+
+        // If RED recovery / clamp downgraded a weight jump to Hold, regenerate pill from the actual lead target
+        if (!leadIncreasesWeight && trimmed.startsWith("+") && (trimmed.contains("lb", ignoreCase = true) || trimmed.contains("kg", ignoreCase = true))) {
+            return buildExerciseSummaryHint(lead, minReps, maxReps, unitSystem)
+        }
+
+        // Fix bare unsigned leading weight deltas like "5 lbs → 7–8+ reps" -> "+5 lbs → 7–8+ reps"
+        // without mistakenly prepending "+" to absolute target weights like "120 lbs → 6-8 reps".
+        val match = BARE_WEIGHT_PREFIX_REGEX.find(trimmed)
+        if (match != null) {
+            val leadingVal = match.groupValues[1].toDoubleOrNull()
+            val actualDeltaDisplay = abs(unitSystem.fromLbs(lead.suggestedWeightLbs - leadPreviousWeightLbs))
+            val targetWeightDisplay = unitSystem.fromLbs(lead.suggestedWeightLbs)
+            val looksLikeDelta = leadingVal != null && (
+                (actualDeltaDisplay > 0.1 && abs(leadingVal - actualDeltaDisplay) <= maxOf(2.5, actualDeltaDisplay * 0.5)) ||
+                    (targetWeightDisplay > 0.0 && leadingVal <= targetWeightDisplay * 0.35)
+                )
+            if (looksLikeDelta) {
+                return when {
+                    leadIncreasesWeight -> "+$trimmed".take(48)
+                    leadDecreasesWeight -> "-$trimmed".take(48)
+                    else -> buildExerciseSummaryHint(lead, minReps, maxReps, unitSystem)
+                }
+            }
+        }
+        return trimmed
     }
 
     internal fun weightIncrementLbs(

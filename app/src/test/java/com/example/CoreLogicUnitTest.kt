@@ -1282,6 +1282,121 @@ class CoreLogicUnitTest {
     }
 
     @Test
+    fun `AI tune respects per-set rep ceiling, failure effort, and yellow recovery chevron intensity`() {
+        val squatDirective = AiExerciseOverloadDirective(
+            exerciseName = "Barbell Back Squat",
+            weightDirection = ProgressionDirection.HOLD,
+            repsDirection = ProgressionDirection.INCREASE_STRONG,
+            weightDeltaDisplay = 0.0,
+            repsDelta = 1,
+            summaryHint = "Hold 115 lbs • +1 rep",
+            rationale = "Steady rep build under moderate recovery."
+        )
+        val previousSets = listOf(
+            LoggedSet(1, 115.0, 8, EffortLevel.MODERATE.name, completed = true),
+            LoggedSet(2, 115.0, 6, EffortLevel.FAILURE.name, completed = true),
+            LoggedSet(3, 110.0, 10, EffortLevel.FAILURE.name, completed = true)
+        )
+
+        val plan = ProgressiveOverloadEngine.applyAiDirectiveToExercise(
+            directive = squatDirective,
+            previousSets = previousSets,
+            targetSetsCount = 3,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            unitSystem = UnitSystem.LBS,
+            recoveryZone = RecoveryZone.YELLOW,
+            primaryMuscle = "Quadriceps"
+        )
+
+        val s1 = plan.setSuggestions[0]
+        val s2 = plan.setSuggestions[1]
+        val s3 = plan.setSuggestions[2]
+
+        // Set 1 (115 x 8 MODERATE, YELLOW): +1 rep should use MILD single chevron, not STRONG double chevron
+        assertEquals(115.0, s1.suggestedWeightLbs, 0.01)
+        assertEquals(9, s1.suggestedReps)
+        assertEquals(ProgressionDirection.HOLD, s1.weightDirection)
+        assertEquals(ProgressionDirection.INCREASE_MILD, s1.repsDirection)
+
+        // Set 2 (115 x 6 FAILURE, YELLOW): +1 rep must be MILD
+        assertEquals(115.0, s2.suggestedWeightLbs, 0.01)
+        assertEquals(7, s2.suggestedReps)
+        assertEquals(ProgressionDirection.HOLD, s2.weightDirection)
+        assertEquals(ProgressionDirection.INCREASE_MILD, s2.repsDirection)
+
+        // Set 3 (110 x 10 FAILURE at 10-rep ceiling): must HOLD 110 x 10 cleanly instead of overshooting to 11 reps
+        assertEquals(110.0, s3.suggestedWeightLbs, 0.01)
+        assertEquals(10, s3.suggestedReps)
+        assertEquals(ProgressionDirection.HOLD, s3.weightDirection)
+        assertEquals(ProgressionDirection.HOLD, s3.repsDirection)
+
+        // Clean (non-failure) set already at 10-rep ceiling steps up load and resets reps to minReps (6)
+        val cleanCeilingPlan = ProgressiveOverloadEngine.applyAiDirectiveToExercise(
+            directive = squatDirective,
+            previousSets = listOf(LoggedSet(1, 110.0, 10, EffortLevel.MODERATE.name, completed = true)),
+            targetSetsCount = 1,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            unitSystem = UnitSystem.LBS,
+            recoveryZone = RecoveryZone.YELLOW,
+            primaryMuscle = "Quadriceps"
+        )
+        val cleanCeilingSet = cleanCeilingPlan.setSuggestions.first()
+        assertTrue("Expected load step-up above 110 lbs", cleanCeilingSet.suggestedWeightLbs > 110.0)
+        assertEquals(6, cleanCeilingSet.suggestedReps)
+        assertEquals(ProgressionDirection.INCREASE_MILD, cleanCeilingSet.weightDirection)
+        assertEquals(ProgressionDirection.DECREASE, cleanCeilingSet.repsDirection)
+    }
+
+    @Test
+    fun `AI tune normalizes unsigned weight delta hints and clamps RED recovery weight jumps`() {
+        val deadliftDirective = AiExerciseOverloadDirective(
+            exerciseName = "Barbell Deadlift",
+            weightDirection = ProgressionDirection.INCREASE_STRONG,
+            repsDirection = ProgressionDirection.DECREASE,
+            weightDeltaDisplay = 5.0,
+            repsDelta = -2,
+            summaryHint = "5 lbs -> 7-8+ reps",
+            rationale = "Hit ceiling cleanly last session."
+        )
+        val prev = listOf(LoggedSet(1, 185.0, 10, EffortLevel.MODERATE.name, completed = true))
+
+        val greenPlan = ProgressiveOverloadEngine.applyAiDirectiveToExercise(
+            directive = deadliftDirective,
+            previousSets = prev,
+            targetSetsCount = 1,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            unitSystem = UnitSystem.LBS,
+            recoveryZone = RecoveryZone.GREEN,
+            primaryMuscle = "Hamstrings"
+        )
+        assertEquals("+5 lbs → 7-8+ reps", greenPlan.summaryHint)
+        assertEquals(190.0, greenPlan.setSuggestions.first().suggestedWeightLbs, 0.01)
+        assertEquals(ProgressionDirection.INCREASE_STRONG, greenPlan.setSuggestions.first().weightDirection)
+
+        val redPlan = ProgressiveOverloadEngine.applyAiDirectiveToExercise(
+            directive = deadliftDirective,
+            previousSets = prev,
+            targetSetsCount = 1,
+            minReps = 6,
+            maxReps = 10,
+            equipment = "Barbell",
+            unitSystem = UnitSystem.LBS,
+            recoveryZone = RecoveryZone.RED,
+            primaryMuscle = "Hamstrings"
+        )
+        assertEquals(185.0, redPlan.setSuggestions.first().suggestedWeightLbs, 0.01)
+        assertEquals(ProgressionDirection.HOLD, redPlan.setSuggestions.first().weightDirection)
+        assertTrue("RED clamped pill should hold 185 lbs, got: ${redPlan.summaryHint}", redPlan.summaryHint.contains("185 lbs"))
+        assertFalse("RED clamped pill must not claim +5 lbs: ${redPlan.summaryHint}", redPlan.summaryHint.contains("+5 lbs") || redPlan.summaryHint.startsWith("5 lbs"))
+    }
+
+    @Test
     fun `next-set notification preview formats working targets, warm-up transitions, next exercise, and workout finish`() {
         val squatSuggestion = SetProgressionSuggestion(
             setNumber = 2,
@@ -1634,6 +1749,68 @@ class CoreLogicUnitTest {
         assertEquals(4, swappedAndAdded.updatedExercises.size)
         assertTrue(swappedAndAdded.summaryText().contains("1 exercise swapped"))
         assertTrue(swappedAndAdded.summaryText().contains("1 exercise added"))
+    }
+
+    @Test
+    fun `coach markdown parser renders headings, bullets, bold spans, and partial streaming cleanly`() {
+        val sample = """
+            Given your aggressive fat loss rate (-1.9 lbs/week) and 3h 58m of sleep, recovery is compromised.
+
+            **This week's Back Squat strategy:**
+            * **Autoregulate the Load:** Match last week's working weight.
+            * **Cap Effort (RPE 7-8):** Leave 2-3 reps in reserve.
+
+            **When to push:** Aim to add 1 rep once sleep rebounds.
+        """.trimIndent()
+
+        val blocks = com.example.ui.parseCoachMarkdownBlocks(sample)
+        assertEquals(5, blocks.size)
+        assertTrue(blocks[0] is com.example.ui.CoachMarkdownBlock.Paragraph)
+        assertTrue(blocks[1] is com.example.ui.CoachMarkdownBlock.Heading)
+        assertEquals("This week's Back Squat strategy:", (blocks[1] as com.example.ui.CoachMarkdownBlock.Heading).text)
+        assertTrue(blocks[2] is com.example.ui.CoachMarkdownBlock.Bullet)
+        assertTrue(blocks[3] is com.example.ui.CoachMarkdownBlock.Bullet)
+        assertTrue(blocks[4] is com.example.ui.CoachMarkdownBlock.Paragraph)
+
+        val bulletText = com.example.ui.parseCoachInlineMarkdown(
+            text = (blocks[2] as com.example.ui.CoachMarkdownBlock.Bullet).text,
+            boldColor = androidx.compose.ui.graphics.Color.White,
+            codeBgColor = androidx.compose.ui.graphics.Color.DarkGray
+        )
+        assertEquals("Autoregulate the Load: Match last week's working weight.", bulletText.text)
+        assertFalse("Rendered coach text must not show raw ** markers", bulletText.text.contains("**"))
+        assertTrue("Expected bold span on lead label", bulletText.spanStyles.any { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold })
+
+        // Partial unclosed bold while streaming should not leave raw ** asterisks
+        val streaming = com.example.ui.parseCoachInlineMarkdown(
+            text = "Focus on **controlled tempo",
+            boldColor = androidx.compose.ui.graphics.Color.White,
+            codeBgColor = androidx.compose.ui.graphics.Color.DarkGray
+        )
+        assertEquals("Focus on controlled tempo", streaming.text)
+    }
+
+    @Test
+    fun `progress review date label formats today, yesterday, days ago, and weeks ago`() {
+        val now = 1_797_990_000_000L // Dec 22, 2026
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        val todayReview = com.example.data.AiProgressReview(
+            id = "rev_today",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 3600_000L))
+        )
+        val yesterdayReview = com.example.data.AiProgressReview(
+            id = "rev_yday",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - dayMs))
+        )
+        val twoWeeksReview = com.example.data.AiProgressReview(
+            id = "rev_old",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 14L * dayMs))
+        )
+
+        assertTrue(com.example.ui.formatReviewDateLabel(todayReview, now).startsWith("Today"))
+        assertTrue(com.example.ui.formatReviewDateLabel(yesterdayReview, now).startsWith("Yesterday"))
+        assertTrue(com.example.ui.formatReviewDateLabel(twoWeeksReview, now).startsWith("2w ago"))
     }
 }
 

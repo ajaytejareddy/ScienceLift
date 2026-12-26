@@ -438,6 +438,9 @@ fun DashboardScreen(
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary)
                         }
                         if (latestReview != null) {
+                            val reviewDate = remember(latestReview.id, latestReview.createdAt, latestReview.updatedAt) {
+                                formatReviewDateLabel(latestReview)
+                            }
                             Text(
                                 text = latestReview.headline,
                                 style = MaterialTheme.typography.titleMedium,
@@ -451,7 +454,7 @@ fun DashboardScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Readiness Score: ${latestReview.readinessScore}/100 • ${latestReview.recommendations.size} action items",
+                                text = "Readiness ${latestReview.readinessScore}/100 • ${latestReview.recommendations.size} action items • $reviewDate",
                                 style = MonoMetricSmall,
                                 color = ext.emerald
                             )

@@ -777,20 +777,30 @@ private fun AuthenticatedScienceLiftApp(
             onBack = { showOwnerAdmin = false }
         )
     } else if (showAiCoach) {
-        AiCoachScreen(
-            reviews = aiReviews,
-            isGeneratingReview = aiGenerating,
-            reviewError = aiReviewError,
-            chatHistory = coachHistory,
-            chatState = coachChatState,
-            onGenerateReview = trainingVm::generateAiProgressReview,
-            onApplyRecommendation = trainingVm::applyAiRecommendation,
-            onAskCoach = trainingVm::askAiCoach,
-            onBack = { showAiCoach = false },
-            aiQuota = aiUsageQuota,
-            isDemoMode = isDemoMode,
-            onSwitchToGoogleSignIn = onExitDemo
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            AiCoachScreen(
+                reviews = aiReviews,
+                isGeneratingReview = aiGenerating,
+                reviewError = aiReviewError,
+                chatHistory = coachHistory,
+                chatState = coachChatState,
+                onGenerateReview = trainingVm::generateAiProgressReview,
+                onApplyRecommendation = trainingVm::applyAiRecommendation,
+                onAskCoach = trainingVm::askAiCoach,
+                onBack = { showAiCoach = false },
+                onDeleteReview = trainingVm::deleteAiReview,
+                aiQuota = aiUsageQuota,
+                isDemoMode = isDemoMode,
+                onSwitchToGoogleSignIn = onExitDemo
+            )
+            ScienceLiftSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 16.dp, end = 16.dp)
+            )
+        }
     } else if (showProgramWizard) {
         ProgramRecommenderWizardScreen(
             userProfile = profile,

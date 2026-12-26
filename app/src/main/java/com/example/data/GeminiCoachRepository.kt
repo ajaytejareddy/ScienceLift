@@ -4,10 +4,7 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -24,24 +21,12 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val AI_TAG = "GeminiCoachRepo"
-private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
+private const val PRIMARY_MODEL_NAME = "gemini-helium"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-)
+private val AUTH_FAILURE_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
 
 data class AiSwapSuggestion(
     val name: String,
@@ -143,11 +128,11 @@ class GeminiCoachRepository {
     )
 
     private val primaryReviewModel by lazy {
-        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, reviewSchema, outputTokenLimit = 4096)
+        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, reviewSchema, outputTokenLimit = 8192)
     }
 
     private val fallbackReviewModel by lazy {
-        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, reviewSchema, outputTokenLimit = 4096)
+        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, reviewSchema, outputTokenLimit = 8192)
     }
 
     private val primaryOverloadModel by lazy {
@@ -178,11 +163,11 @@ class GeminiCoachRepository {
     )
 
     private val primarySwapModel by lazy {
-        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, swapAlternativesSchema, outputTokenLimit = 4096)
+        createStructuredModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, swapAlternativesSchema, outputTokenLimit = 8192)
     }
 
     private val fallbackSwapModel by lazy {
-        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, swapAlternativesSchema, outputTokenLimit = 4096)
+        createStructuredModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, swapAlternativesSchema, outputTokenLimit = 8192)
     }
 
     private val primaryCoachChatModel by lazy {
@@ -193,19 +178,13 @@ class GeminiCoachRepository {
         createChatModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
+    private fun isFallbackEligibleFailure(e: Exception): Boolean {
+        val message = e.message.orEmpty().lowercase()
+        // Never mask Firebase App Check or auth/permission rejections with a retry
+        if ("app check" in message || AUTH_FAILURE_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            return false
         }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
+        return true
     }
 
     private suspend fun <T> runWithFallback(
@@ -221,10 +200,10 @@ class GeminiCoachRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
+            if (!isFallbackEligibleFailure(e)) {
                 throw e
             }
-            Log.w(AI_TAG, "Primary model ($PRIMARY_MODEL_NAME) hit transient error; falling back to $FALLBACK_MODEL_NAME", e)
+            Log.w(AI_TAG, "Primary model ($PRIMARY_MODEL_NAME) failed (${e.javaClass.simpleName}: ${e.message}); falling back to $FALLBACK_MODEL_NAME", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
@@ -256,16 +235,31 @@ class GeminiCoachRepository {
         }
     }
 
-    private suspend fun streamStructuredJson(
+    private fun parseJsonObject(rawText: String): JSONObject {
+        val trimmed = rawText.trim()
+        if (trimmed.isBlank()) {
+            throw IllegalStateException("Gemini returned an empty response.")
+        }
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        val candidate = if (start >= 0 && end > start) {
+            trimmed.substring(start, end + 1)
+        } else {
+            trimmed
+        }
+        return JSONObject(candidate)
+    }
+
+    private suspend fun streamStructuredJsonObject(
         primary: GenerativeModel,
         fallback: GenerativeModel,
         prompt: String
-    ): String = runWithFallback(primary = primary, fallback = fallback) { model ->
+    ): JSONObject = runWithFallback(primary = primary, fallback = fallback) { model ->
         val buffer = StringBuilder()
         model.generateContentStream(prompt).collect { chunk ->
             buffer.append(chunk.text.orEmpty())
         }
-        buffer.toString()
+        parseJsonObject(buffer.toString())
     }
 
     suspend fun generateProgressReview(
@@ -278,8 +272,11 @@ class GeminiCoachRepository {
         weightTrendContext: String = ""
     ): Result<AiProgressReview> {
         return try {
+            val dateFmt = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US)
+            val todayLabel = dateFmt.format(java.util.Date())
             val prompt = buildString {
                 appendLine("You are an evidence-based strength and hypertrophy sports scientist (inspired by Built With Science).")
+                appendLine("Today's Date: $todayLabel")
                 appendLine("Athlete Goal: ${goal.label} (${goal.subtitle})")
                 appendLine("Preferred Weight Unit: ${unitSystem.suffix}")
                 appendLine("Active Split: ${program?.name ?: "Custom"} (${program?.phaseLabel ?: ""})")
@@ -306,12 +303,13 @@ class GeminiCoachRepository {
                     }
                 }
                 appendLine()
-                appendLine("Recent Logged Workouts (most recent first):")
+                appendLine("Recent Logged Workouts (most recent first — prioritize the most recent dates near $todayLabel):")
                 if (recentSessions.isEmpty()) {
                     appendLine("- No workouts logged yet. Reference exercises from the active split: ${program?.days?.flatMap { it.exercises }?.take(8)?.joinToString { it.name } ?: "Compound lifts"}.")
                 } else {
                     recentSessions.take(8).forEach { s ->
-                        appendLine("Session: ${s.title} (${s.focusSubtitle}), Volume: ${s.totalVolumeLbs.toInt()} lbs, PRs: ${s.prCount}")
+                        val dateStr = s.createdAt?.toDate()?.let { dateFmt.format(it) } ?: s.weekKey
+                        appendLine("Session [$dateStr]: ${s.title} (${s.focusSubtitle}), Volume: ${s.totalVolumeLbs.toInt()} lbs, PRs: ${s.prCount}")
                         s.exercises.forEach { ex ->
                             val topSet = ex.sets.filter { it.completed }.maxByOrNull { it.estimatedOneRm() }
                             if (topSet != null) {
@@ -321,19 +319,14 @@ class GeminiCoachRepository {
                     }
                 }
                 appendLine()
-                appendLine("Generate a precise, encouraging, science-grounded Adaptive Progress Review with 3-4 actionable recommendations.")
+                appendLine("Generate a precise, encouraging, science-grounded Adaptive Progress Review anchored to this week's latest workouts with 3-4 actionable recommendations.")
             }
 
-            val jsonText = streamStructuredJson(
+            val json = streamStructuredJsonObject(
                 primary = primaryReviewModel,
                 fallback = fallbackReviewModel,
                 prompt = prompt
             )
-            if (jsonText.isBlank()) {
-                return Result.failure(IllegalStateException("Gemini returned an empty response."))
-            }
-
-            val json = JSONObject(jsonText)
             val headline = json.optString("headline", "Adaptive Training Review").take(160)
             val summary = json.optString("summary", "Keep applying double progression across your primary lifts.").take(2000)
             val readiness = json.optInt("readinessScore", 82).coerceIn(0, 100)
@@ -510,20 +503,15 @@ class GeminiCoachRepository {
                 appendLine()
                 appendLine("Safety & Formatting Rules:")
                 appendLine("1. Compare today against last week's matching day + recent progression trajectory + today's wearable recovery.")
-                appendLine("2. Never suggest aggressive jumps (>+10% load). Keep weightDeltaDisplay realistic for ${unitSystem.suffix} (${if (unitSystem == UnitSystem.KG) "1.0, 2.0, 2.5, or 5.0 kg" else "2.5, 5.0, or 10.0 lbs"}). When adding weight at top of rep range, set repsDelta negative so reps reset near targetMinReps.")
-                appendLine("3. Keep summaryHint ultra-short (max 32 chars) and rationale concise, concrete, and encouraging.")
+                appendLine("2. Never suggest aggressive jumps (>+10% load) or reps above targetMaxReps on weighted lifts. Keep weightDeltaDisplay realistic for ${unitSystem.suffix} (${if (unitSystem == UnitSystem.KG) "1.0, 2.0, 2.5, or 5.0 kg" else "2.5, 5.0, or 10.0 lbs"}). When adding weight at top of rep range, set repsDelta negative so reps reset near targetMinReps. Use INCREASE_MILD (not INCREASE_STRONG) for +1 rep or moderate YELLOW recovery.")
+                appendLine("3. Keep summaryHint ultra-short (max 32 chars), ALWAYS include an explicit '+' or '-' sign for weight changes (e.g. '+5 lbs → 6-8 reps', never bare '5 lbs'), and keep rationale concise, concrete, and encouraging.")
             }
 
-            val jsonText = streamStructuredJson(
+            val json = streamStructuredJsonObject(
                 primary = primaryOverloadModel,
                 fallback = fallbackOverloadModel,
                 prompt = prompt
             )
-            if (jsonText.isBlank()) {
-                return Result.failure(IllegalStateException("Gemini returned an empty response."))
-            }
-
-            val json = JSONObject(jsonText)
             val headline = json.optString("sessionHeadline", "AI targets tuned to your history & recovery.")
                 .trim()
                 .take(120)
@@ -600,16 +588,11 @@ class GeminiCoachRepository {
                 appendLine("3. Keep reason concise and grounded in line of pull, resistance profile, and muscle region.")
             }
 
-            val jsonText = streamStructuredJson(
+            val json = streamStructuredJsonObject(
                 primary = primarySwapModel,
                 fallback = fallbackSwapModel,
                 prompt = prompt
             )
-            if (jsonText.isBlank()) {
-                return Result.failure(IllegalStateException("Gemini returned an empty swap list."))
-            }
-
-            val json = JSONObject(jsonText)
             val arr = json.optJSONArray("suggestions")
             val results = mutableListOf<AiSwapSuggestion>()
             if (arr != null) {

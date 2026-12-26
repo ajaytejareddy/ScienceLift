@@ -760,6 +760,21 @@ class ScienceLiftRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun deleteAiReview(reviewId: String): Result<Unit> {
+        var path = "users/unknown/insights/$reviewId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/insights/$reviewId"
+            db.collection("users").document(uid).collection("insights").document(reviewId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- BODY WEIGHT LOG MUTATIONS ---
 
     suspend fun saveWeightEntry(

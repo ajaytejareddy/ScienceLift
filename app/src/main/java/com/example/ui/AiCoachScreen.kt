@@ -20,14 +20,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,7 +42,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +61,23 @@ import com.example.ui.theme.LocalScienceLiftColors
 import com.example.ui.theme.MonoMetricMedium
 import com.example.viewmodel.AiStreamState
 import com.example.viewmodel.AiUsageQuota
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+internal fun formatReviewDateLabel(review: AiProgressReview, nowMillis: Long = System.currentTimeMillis()): String {
+    val tsMillis = review.createdAt?.toDate()?.time
+        ?: review.updatedAt?.toDate()?.time
+        ?: return "Saved review"
+    val diffDays = ((nowMillis - tsMillis) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
+    val datePart = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(tsMillis))
+    return when {
+        diffDays == 0L -> "Today • ${SimpleDateFormat("h:mm a", Locale.US).format(Date(tsMillis))}"
+        diffDays == 1L -> "Yesterday • $datePart"
+        diffDays < 7L -> "${diffDays}d ago • $datePart"
+        else -> "${diffDays / 7L}w ago • $datePart"
+    }
+}
 
 @Composable
 fun AiCoachScreen(
@@ -67,6 +90,7 @@ fun AiCoachScreen(
     onApplyRecommendation: (AiProgressReview, Int) -> Unit,
     onAskCoach: (String) -> Unit,
     onBack: () -> Unit,
+    onDeleteReview: (String) -> Unit = {},
     aiQuota: AiUsageQuota = AiUsageQuota(workoutsLoggedCount = 1),
     isDemoMode: Boolean = false,
     onSwitchToGoogleSignIn: () -> Unit = {}
@@ -76,6 +100,47 @@ fun AiCoachScreen(
     val ext = LocalScienceLiftColors.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var questionInput by remember { mutableStateOf("") }
+    var pendingDeleteReview by remember { mutableStateOf<AiProgressReview?>(null) }
+    val reviewsListState = rememberLazyListState()
+    var lastTopReviewId by remember { mutableStateOf(reviews.firstOrNull()?.id) }
+
+    LaunchedEffect(reviews.firstOrNull()?.id) {
+        val newestId = reviews.firstOrNull()?.id
+        if (!newestId.isNullOrBlank() && newestId != lastTopReviewId) {
+            reviewsListState.animateScrollToItem(0)
+        }
+        lastTopReviewId = newestId
+    }
+
+    pendingDeleteReview?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteReview = null },
+            title = { Text("Delete progress review?") },
+            text = {
+                Text(
+                    "Remove \"${target.headline}\" from your history? You can generate a fresh adaptive review for this week right after.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteReview(target.id)
+                        pendingDeleteReview = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_ai_review_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteReview = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -174,6 +239,7 @@ fun AiCoachScreen(
 
         if (selectedTab == 0) {
             LazyColumn(
+                state = reviewsListState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -288,6 +354,9 @@ fun AiCoachScreen(
                 }
 
                 items(reviews, key = { it.id.ifBlank { it.headline } }) { review ->
+                    val dateLabel = remember(review.id, review.createdAt, review.updatedAt) {
+                        formatReviewDateLabel(review)
+                    }
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
@@ -301,23 +370,46 @@ fun AiCoachScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = review.headline,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.weight(1f)
+                                    text = dateLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Surface(
-                                    color = ext.emeraldSurface,
-                                    border = BorderStroke(1.dp, ext.emeraldBorder),
-                                    shape = RoundedCornerShape(12.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Text(
-                                        text = "${review.readinessScore}/100",
-                                        style = MonoMetricMedium,
-                                        color = ext.emerald,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
+                                    Surface(
+                                        color = ext.emeraldSurface,
+                                        border = BorderStroke(1.dp, ext.emeraldBorder),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "${review.readinessScore}/100",
+                                            style = MonoMetricMedium,
+                                            color = ext.emerald,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    if (review.id.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { pendingDeleteReview = review },
+                                            modifier = Modifier.testTag("delete_ai_review_${review.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete review",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
+
+                            Text(
+                                text = review.headline,
+                                style = MaterialTheme.typography.titleMedium
+                            )
 
                             Text(
                                 text = review.summary,
@@ -465,18 +557,31 @@ fun AiCoachScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
                     ) {
-                        Surface(
-                            color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                            border = if (isUser) null else BorderStroke(1.dp, ext.cardBorder),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.widthIn(max = 310.dp)
-                        ) {
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                        if (isUser) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.widthIn(max = 310.dp)
+                            ) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        } else {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, ext.cardBorder),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth(0.94f)
+                            ) {
+                                CoachMarkdownText(
+                                    markdown = message,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -496,12 +601,11 @@ fun AiCoachScreen(
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(0.94f)
                             ) {
-                                Text(
-                                    text = chatState.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(12.dp)
+                                CoachMarkdownText(
+                                    markdown = chatState.text,
+                                    modifier = Modifier.padding(14.dp)
                                 )
                             }
                         }

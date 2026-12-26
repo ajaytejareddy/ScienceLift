@@ -1474,7 +1474,9 @@ class TrainingViewModel(
                                 minReps = ex.targetMinReps,
                                 maxReps = ex.targetMaxReps,
                                 equipment = ex.equipment,
-                                unitSystem = unitSystem
+                                unitSystem = unitSystem,
+                                recoveryZone = zone,
+                                primaryMuscle = ex.primaryMuscle
                             )
                             ex.copy(
                                 overloadSummaryHint = plan.summaryHint,
@@ -2826,32 +2828,54 @@ class TrainingViewModel(
         viewModelScope.launch {
             _aiReviewGenerating.value = true
             _aiReviewError.value = null
-            val profile = (userProfileState.value as? UiState.Success)?.data
-            val goal = FitnessGoal.safeValueOf(profile?.goal)
-            val unit = UnitSystem.safeValueOf(profile?.unitSystem)
-            val muscleSets = analyticsState.value.muscleWeeklySets
+            try {
+                val profile = (userProfileState.value as? UiState.Success)?.data
+                val goal = FitnessGoal.safeValueOf(profile?.goal)
+                val unit = UnitSystem.safeValueOf(profile?.unitSystem)
+                val muscleSets = analyticsState.value.muscleWeeklySets
 
-            val result = aiRepo.generateProgressReview(
-                goal = goal,
-                program = activeProgram.value,
-                recentSessions = sessions,
-                muscleWeeklySets = muscleSets,
-                unitSystem = unit,
-                healthMetrics = healthConnectState.value.metrics.takeIf { it.hasAnyMetric },
-                weightTrendContext = weightTrendState.value.toCoachContextString(unit)
-            )
-            if (result.isSuccess) {
-                val review = result.getOrThrow()
-                val saveRes = repo!!.saveAiReview(review)
-                if (saveRes.isFailure) {
-                    _aiReviewError.value = saveRes.exceptionOrNull()?.localizedMessage
+                val result = aiRepo.generateProgressReview(
+                    goal = goal,
+                    program = activeProgram.value,
+                    recentSessions = sessions,
+                    muscleWeeklySets = muscleSets,
+                    unitSystem = unit,
+                    healthMetrics = healthConnectState.value.metrics.takeIf { it.hasAnyMetric },
+                    weightTrendContext = weightTrendState.value.toCoachContextString(unit)
+                )
+                if (result.isSuccess) {
+                    val review = result.getOrThrow()
+                    val saveRes = repo!!.saveAiReview(review)
+                    if (saveRes.isFailure) {
+                        _aiReviewError.value = saveRes.exceptionOrNull()?.localizedMessage ?: "Could not save AI review to cloud."
+                    } else {
+                        _statusMessage.value = "New Gemini AI progress review ready!"
+                    }
                 } else {
-                    _statusMessage.value = "New Gemini AI progress review ready!"
+                    _aiReviewError.value = result.exceptionOrNull()?.localizedMessage ?: "AI review failed"
                 }
-            } else {
-                _aiReviewError.value = result.exceptionOrNull()?.localizedMessage ?: "AI review failed"
+            } finally {
+                _aiReviewGenerating.value = false
             }
-            _aiReviewGenerating.value = false
+        }
+    }
+
+    fun deleteAiReview(reviewId: String) {
+        if (reviewId.isBlank()) return
+        if (isDemoMode) {
+            _demoAiReviews.update { list -> list.filterNot { it.id == reviewId } }
+            _aiReviewError.value = null
+            _statusMessage.value = "Progress review deleted"
+            return
+        }
+        viewModelScope.launch {
+            val res = repo!!.deleteAiReview(reviewId)
+            if (res.isSuccess) {
+                _aiReviewError.value = null
+                _statusMessage.value = "Progress review deleted"
+            } else {
+                _aiReviewError.value = res.exceptionOrNull()?.localizedMessage ?: "Could not delete progress review"
+            }
         }
     }
 
